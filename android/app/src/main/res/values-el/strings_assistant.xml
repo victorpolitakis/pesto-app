@@ -17,6 +17,9 @@
     </plurals>
     <string name="assistant_unpaired">Σύνδεσε πρώτα τη συσκευή με τον backend για να χρησιμοποιήσεις τον Βοηθό.</string>
     <string name="assistant_pair_open">Άνοιγμα ρυθμίσεων backend</string>
+    <string name="assistant_clear_title">Καθαρισμός συνομιλίας</string>
+    <string name="cd_assistant_clear">Καθαρισμός συνομιλίας</string>
+    <string name="assistant_clear_confirm">Να διαγραφεί αυτή η συνομιλία; Δεν μπορεί να ανακτηθεί.</string>
 
     <string name="assistant_period_today">Σήμερα</string>
     <string name="assistant_period_week">Αυτή την εβδομάδα</string>

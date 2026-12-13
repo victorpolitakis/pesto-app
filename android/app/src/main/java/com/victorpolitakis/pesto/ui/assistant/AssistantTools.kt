@@ -155,6 +155,15 @@ class AssistantTools(
         )
     }
 
+    /**
+     * The citation of a saved message: the row as it is now, or null when the user deleted
+     * that dictation, so a restored chat never shows text that is gone.
+     */
+    suspend fun citationRow(id: Long): DictationRowUi? {
+        val detail = history.get(id) ?: return null
+        return DictationRowUi(id, apps.of(detail.packageName), detail.createdAt, detail.words)
+    }
+
     suspend fun formatLocalReply(call: ToolCall, locale: String): String {
         val res = localizedResources(locale)
         return when (call.tool) {

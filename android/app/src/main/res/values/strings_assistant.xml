@@ -17,6 +17,9 @@
     </plurals>
     <string name="assistant_unpaired">Pair this phone with the backend first to use the Assistant.</string>
     <string name="assistant_pair_open">Open backend settings</string>
+    <string name="assistant_clear_title">Clear chat</string>
+    <string name="cd_assistant_clear">Clear chat</string>
+    <string name="assistant_clear_confirm">Delete this conversation? This can’t be undone.</string>
 
     <string name="assistant_period_today">Today</string>
     <string name="assistant_period_week">This week</string>

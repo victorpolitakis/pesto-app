@@ -19,14 +19,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +86,7 @@ fun AssistantRoute(
         onNavigate = onNavigate,
         onOpenDictation = onOpenDictation,
         onOpenPairing = onOpenPairing,
+        onClearChat = viewModel::clearChat,
         modifier = modifier,
     )
 }
@@ -102,8 +107,10 @@ fun AssistantScreen(
     onOpenDictation: (Long) -> Unit,
     onOpenPairing: () -> Unit,
     modifier: Modifier = Modifier,
+    onClearChat: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
+    var confirmingClear by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.messages.size, state.busy) {
         val total = state.messages.size + if (state.busy) 1 else 0
         if (total > 0) listState.scrollToItem(total - 1)
@@ -115,7 +122,25 @@ fun AssistantScreen(
             .imePadding()
             .testTag("screen_assistant"),
     ) {
-        PestoTopBar(stringResource(R.string.cd_chatbot), onBack)
+        PestoTopBar(
+            title = stringResource(R.string.cd_chatbot),
+            onBack = onBack,
+            actions = {
+                // Nothing to clear in an empty conversation; never cut a pending reply.
+                if (state.messages.isNotEmpty()) {
+                    IconButton(
+                        onClick = { confirmingClear = true },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("assistant_clear"),
+                    ) {
+                        Icon(
+                            painterResource(AppIcons.Delete),
+                            contentDescription = stringResource(R.string.cd_assistant_clear),
+                        )
+                    }
+                }
+            },
+        )
         if (!state.loading && !state.paired) {
             UnpairedCard(onOpenPairing, Modifier.weight(1f))
         } else {
@@ -150,7 +175,38 @@ fun AssistantScreen(
                 onSend = { if (input.isNotBlank()) onSend(input) },
             )
         }
+        if (confirmingClear) {
+            ClearChatDialog(
+                onConfirm = {
+                    confirmingClear = false
+                    onClearChat()
+                },
+                onDismiss = { confirmingClear = false },
+            )
+        }
     }
+}
+
+@Composable
+private fun ClearChatDialog(onConfirm: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("assistant_clear_confirm"),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(stringResource(R.string.delete)) }
+        },
+        modifier = modifier.testTag("assistant_clear_dialog"),
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("assistant_clear_cancel")) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        title = { Text(stringResource(R.string.assistant_clear_title)) },
+        text = { Text(stringResource(R.string.assistant_clear_confirm)) },
+    )
 }
 
 @Composable

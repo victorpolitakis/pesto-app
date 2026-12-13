@@ -1,11 +1,16 @@
 package com.victorpolitakis.pesto.ui.assistant
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -36,6 +41,7 @@ class AssistantScreenTest {
     private val openedDictations = mutableListOf<Long>()
     private var pairingOpened = 0
     private var backClicked = 0
+    private var cleared = 0
 
     private fun show(state: AssistantState, input: String = "") {
         rule.setContent {
@@ -137,6 +143,59 @@ class AssistantScreenTest {
         rule.onNodeWithText("Η συνεδρία έληξε", substring = true).assertIsDisplayed()
         rule.onNodeWithText("12 δευτερόλεπτα", substring = true).assertIsDisplayed()
         rule.onNodeWithTag("assistant_send").assertIsNotEnabled()
+        rule.assertLayout()
+        rule.assertAccessible()
+    }
+
+    @Test
+    fun `clear chat is offered only with messages, asks first, and is disabled while a reply is pending`() {
+        var state by mutableStateOf(AssistantState(paired = true, loading = false))
+        rule.setContent {
+            PestoTheme {
+                AssistantScreen(
+                    input = "",
+                    state = state,
+                    onInputChange = {},
+                    onSend = {},
+                    onBack = {},
+                    onNavigate = {},
+                    onOpenDictation = {},
+                    onOpenPairing = {},
+                    onClearChat = { cleared++ },
+                )
+            }
+        }
+        rule.onNodeWithTag("assistant_clear").assertDoesNotExist()
+
+        rule.runOnIdle {
+            state = AssistantState(
+                paired = true,
+                messages = listOf(ChatMessage(id = 1, isUser = true, text = "Γεια")),
+                loading = false,
+            )
+        }
+        rule.onNodeWithTag("assistant_clear")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Καθαρισμός συνομιλίας")
+            .performClick()
+        rule.onNodeWithTag("assistant_clear_dialog").assertIsDisplayed()
+        rule.onNodeWithTag("assistant_clear_cancel").performClick()
+        assertEquals(0, cleared)
+
+        rule.onNodeWithTag("assistant_clear").performClick()
+        rule.onNodeWithTag("assistant_clear_confirm").performClick()
+        assertEquals(1, cleared)
+
+        // Nothing can be cleared while the Assistant is answering, and nothing is lost.
+        rule.runOnIdle {
+            state = AssistantState(
+                paired = true,
+                busy = true,
+                messages = listOf(ChatMessage(id = 3, isUser = true, text = "Ακόμα;")),
+                loading = false,
+            )
+        }
+        rule.onNodeWithTag("assistant_clear").assertIsNotEnabled()
         rule.assertLayout()
         rule.assertAccessible()
     }
