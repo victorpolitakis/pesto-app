@@ -50,6 +50,7 @@
 
         <service
             android:name=".accessibility.PestoAccessibilityService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:label="@string/service_label"

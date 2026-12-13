@@ -29,6 +29,8 @@ import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.PestoDatabase
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.data.TermDao
+import com.victorpolitakis.pesto.data.UnlockedDataStore
+import com.victorpolitakis.pesto.data.awaitUserUnlocked
 import com.victorpolitakis.pesto.dictation.Delivery
 import com.victorpolitakis.pesto.dictation.OutcomeDelivery
 import com.victorpolitakis.pesto.insert.Inserter
@@ -139,7 +141,9 @@ abstract class AppModule {
 
         @Provides @Singleton
         fun settingsStore(@ApplicationContext context: Context): DataStore<Preferences> =
-            PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") }
+            UnlockedDataStore(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") }) {
+                context.awaitUserUnlocked()
+            }
 
         @Provides fun wallClock() = WallClock(System::currentTimeMillis)
     }

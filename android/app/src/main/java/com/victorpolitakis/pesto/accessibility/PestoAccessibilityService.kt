@@ -11,6 +11,7 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.EditorInfo
 import com.victorpolitakis.pesto.R
+import com.victorpolitakis.pesto.data.isUserUnlocked
 import com.victorpolitakis.pesto.dictation.Bounds
 import com.victorpolitakis.pesto.dictation.ButtonDecision
 import com.victorpolitakis.pesto.dictation.DictationController
@@ -833,6 +834,7 @@ class PestoAccessibilityService : AccessibilityService() {
     private fun onButtonTap() {
         val s = snapshot ?: return
         val anchor = s.micAnchor ?: return
+        if (!isUserUnlocked()) return // the token, the settings and the history are still encrypted
         if (s.field != null && FieldRules.isPassword(s.field)) return // C7, checked again at the start
         liveVerifyGeneration++
         cancelEarlyReattachPulse()

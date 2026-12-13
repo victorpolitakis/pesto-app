@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import androidx.annotation.StringRes
@@ -266,7 +267,10 @@ class OverlayController(
         contentDescription = context.getString(R.string.cd_mic)
         isClickable = true
         isFocusable = false
-        setOnClickListener { onButtonTap() }
+        setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onButtonTap()
+        }
     }.also { touchTarget = it }
 
     private fun ensureTouchTargetAttachedHidden() {

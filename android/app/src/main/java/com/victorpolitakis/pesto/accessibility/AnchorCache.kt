@@ -5,6 +5,7 @@ import android.provider.Settings
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.victorpolitakis.pesto.data.awaitUserUnlocked
 import com.victorpolitakis.pesto.di.AppScope
 import com.victorpolitakis.pesto.dictation.Bounds
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -284,7 +285,10 @@ class AnchorCacheStore @Inject constructor(
     @param:AppScope private val scope: CoroutineScope,
 ) {
     val cache = AnchorCache()
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    // Readable before the first unlock after a reboot. It holds only where the keyboard's mic key is.
+    private val prefs = context.createDeviceProtectedStorageContext()
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     init {
         val fast = prefs.getString(KEY_ENTRIES, null)
@@ -292,6 +296,7 @@ class AnchorCacheStore @Inject constructor(
             cache.load(fast)
         } else {
             scope.launch {
+                context.awaitUserUnlocked()
                 val legacy = context.anchorCacheDataStore.data
                     .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
                     .first()[LEGACY_ENTRIES]

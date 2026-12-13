@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.victorpolitakis.pesto.data.UnlockedDataStore
+import com.victorpolitakis.pesto.data.awaitUserUnlocked
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -53,7 +55,9 @@ data class XiaomiSetupProgress(
 @Singleton
 class PermissionPrefs internal constructor(private val store: DataStore<Preferences>) {
     @Inject
-    constructor(@ApplicationContext context: Context) : this(context.permissionStore)
+    constructor(@ApplicationContext context: Context) : this(
+        UnlockedDataStore(context.permissionStore) { context.awaitUserUnlocked() },
+    )
 
     private val micDenied = booleanPreferencesKey("mic_denied")
     private val legacyXiaomiShown = booleanPreferencesKey("xiaomi_shown")
