@@ -406,4 +406,116 @@ class AttachedOverlayPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `restorePersisted after reboot triggers StartEarlyDiscovery and discovers live windowId`() {
+        val state = WindowAttachmentState()
+        // Reboot: windowId is null, persisted windowBounds + prewarmed surface are available.
+        state.restorePersisted(windowId = null, orientation = portrait, windowBounds = portraitWindowAnchor, imeTop = 1517)
+
+        assertEquals(portraitWindowAnchor, state.cachedWindowBoundsForOrientation(portrait))
+        assertNull(state.cachedWindowBoundsForOrientation(landscape))
+
+        assertEquals(
+            StartInputAction.StartEarlyDiscovery,
+            state.onStartInput(
+                allowed = true,
+                orientation = portrait,
+                panelVisible = false,
+                supportsAttachment = true,
+                overlayReady = false,
+                surfacePrepared = true,
+            ),
+        )
+
+        // Same-field click on cold start also opts into early discovery (never on password).
+        assertTrue(
+            state.shouldStartEarlyDiscoveryForClick(
+                eventIsPassword = false,
+                eventPackage = "com.example.chat",
+                editorPackage = "com.example.chat",
+                isFocusedEditableNonPassword = true,
+                orientation = portrait,
+                panelVisible = false,
+                supportsAttachment = true,
+                surfacePrepared = true,
+            ),
+        )
+        assertFalse(
+            state.shouldStartEarlyDiscoveryForClick(
+                eventIsPassword = true,
+                eventPackage = "com.example.chat",
+                editorPackage = "com.example.chat",
+                isFocusedEditableNonPassword = true,
+                orientation = portrait,
+                panelVisible = false,
+                supportsAttachment = true,
+                surfacePrepared = true,
+            ),
+        )
+
+        // Focus gain on cold start returns StartEarlyDiscovery once.
+        assertEquals(
+            StartInputAction.StartEarlyDiscovery,
+            state.onFocusChanged(
+                fieldAllowed = true,
+                orientation = portrait,
+                panelVisible = false,
+                supportsAttachment = true,
+                overlayReady = false,
+                surfacePrepared = true,
+            ),
+        )
+
+        // Intermediate no_ime update on an allowed field must keep the cold-start pulse alive.
+        assertTrue(
+            state.shouldKeepEarlyPulseOnHidden(
+                reason = "no_ime",
+                fieldAllowed = true,
+                orientation = portrait,
+                panelVisible = false,
+                surfacePrepared = true,
+            ),
+        )
+        // Password / unfocused / dictating / orientation mismatch must cancel the pulse.
+        assertFalse(state.shouldKeepEarlyPulseOnHidden("password", fieldAllowed = false, portrait, panelVisible = false, surfacePrepared = true))
+        assertFalse(state.shouldKeepEarlyPulseOnHidden("no_ime", fieldAllowed = false, portrait, panelVisible = false, surfacePrepared = true))
+        assertFalse(state.shouldKeepEarlyPulseOnHidden("no_ime", fieldAllowed = true, portrait, panelVisible = true, surfacePrepared = true))
+        assertFalse(state.shouldKeepEarlyPulseOnHidden("no_ime", fieldAllowed = true, landscape, panelVisible = false, surfacePrepared = true))
+
+        // Once Gboard creates its window, early discovery records windowId cleanly.
+        state.onEarlyWindowDiscovered(windowId = 142, orientation = landscape) // wrong orientation ignored
+        assertNull(state.attachedWindowId)
+        state.onEarlyWindowDiscovered(windowId = 142, orientation = portrait)
+        assertEquals(142, state.attachedWindowId)
+        assertEquals(
+            StartInputAction.StartEarlyReattach(142),
+            state.onStartInput(
+                allowed = true,
+                orientation = portrait,
+                panelVisible = false,
+                supportsAttachment = true,
+                overlayReady = false,
+                surfacePrepared = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `restorePersisted within same boot triggers StartEarlyReattach immediately with prewarmed surface`() {
+        val state = WindowAttachmentState()
+        state.restorePersisted(windowId = 73, orientation = portrait, windowBounds = portraitWindowAnchor, imeTop = 1517)
+
+        assertEquals(
+            StartInputAction.StartEarlyReattach(73),
+            state.onStartInput(
+                allowed = true,
+                orientation = portrait,
+                panelVisible = false,
+                supportsAttachment = true,
+                overlayReady = false,
+                surfacePrepared = true,
+            ),
+        )
+    }
 }

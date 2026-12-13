@@ -33,9 +33,18 @@ class EditorBridge @Inject constructor() {
 
     val isConnected get() = service != null
 
+    /** Raw input-focused node (even if not marked editable), so password checks never miss custom password views. */
+    fun rawFocusedNode(): AccessibilityNodeInfo? = try {
+        service?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    } catch (_: IllegalStateException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
     fun focusedNode(): AccessibilityNodeInfo? = try {
         service?.let { s ->
-            s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable } ?: ownFocusedNode(s)
+            rawFocusedNode()?.takeIf { it.isEditable } ?: ownFocusedNode(s)
         }
     } catch (_: IllegalStateException) {
         null

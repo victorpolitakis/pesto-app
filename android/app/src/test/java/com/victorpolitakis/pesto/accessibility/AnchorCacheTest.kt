@@ -93,4 +93,75 @@ class AnchorCacheTest {
         assertFalse(cache.put(portraitKey, imePortrait, Bounds(500, 1600, 500, 1700), null)) // zero width
         assertEquals(0, cache.size())
     }
+
+    @Test
+    fun `persists windowBounds in encode-load round-trip and stays compatible with legacy 9-field lines`() {
+        val windowBounds = Bounds(965, 1381, 1075, 1497)
+        val original = AnchorCache()
+        assertTrue(original.put(portraitKey, imePortrait, micPortrait, "$gboard:id/mic", windowBounds))
+
+        val restored = AnchorCache()
+        restored.load(original.encode())
+        assertEquals(windowBounds, restored.resolveWindowBounds(portraitKey))
+        val match = restored.resolveBest(portraitKey, imePortrait)
+        assertEquals(CachedAnchorMatch(micPortrait, windowBounds, exactSizeMatch = true), match)
+
+        // Legacy 9-field format (no windowBounds) still loads cleanly with null windowBounds.
+        val legacyLine = "$gboard|1|1080|900|965|17|110|116|$gboard:id/mic"
+        val legacyRestored = AnchorCache()
+        legacyRestored.load(legacyLine)
+        assertEquals(micPortrait, legacyRestored.resolve(portraitKey, imePortrait))
+        assertNull(legacyRestored.resolveWindowBounds(portraitKey))
+    }
+
+    @Test
+    fun `resolveBest falls back to MRU same-width entry during clipped slide-in frames`() {
+        val cache = AnchorCache()
+        val windowBounds = Bounds(965, 1381, 1075, 1497)
+        cache.put(portraitKey, imePortrait, micPortrait, "$gboard:id/mic", windowBounds)
+
+        // Keyboard mid-slide: clipped to bottom 500px of screen (height 500 != cached 900).
+        val clippedIme = Bounds(0, 1900, 1080, 2400)
+        val clippedKey = portraitKey.copy(imeHeight = 500)
+        assertNull(cache.resolve(clippedKey, clippedIme))
+
+        val best = cache.resolveBest(clippedKey, clippedIme)
+        assertEquals(
+            CachedAnchorMatch(
+                screenBounds = Bounds(965, 1917, 1075, 2033),
+                windowBounds = windowBounds,
+                exactSizeMatch = false,
+            ),
+            best,
+        )
+
+        // Different package, orientation, or width must NOT match the fallback.
+        assertNull(cache.resolveBest(clippedKey.copy(imePackage = swiftkey), clippedIme))
+        assertNull(cache.resolveBest(clippedKey.copy(orientation = 2), clippedIme))
+        assertNull(cache.resolveBest(clippedKey.copy(imeWidth = 900), Bounds(90, 1900, 990, 2400)))
+    }
+
+    @Test
+    fun `latestAttachmentHint prefers active IME package and filters by orientation`() {
+        val cache = AnchorCache()
+        val gboardWin = Bounds(965, 1381, 1075, 1497)
+        val swiftWin = Bounds(940, 1400, 1060, 1510)
+        cache.put(portraitKey, imePortrait, micPortrait, "$gboard:id/mic", gboardWin)
+        cache.put(portraitKey.copy(imePackage = swiftkey), imePortrait, micPortrait, null, swiftWin)
+
+        assertEquals(gboardWin, cache.latestAttachmentHint(orientation = 1, preferredPackage = gboard)?.windowBounds)
+        assertEquals(swiftWin, cache.latestAttachmentHint(orientation = 1, preferredPackage = swiftkey)?.windowBounds)
+        // Without a preferred package, returns most recently used (swiftkey).
+        assertEquals(swiftkey, cache.latestAttachmentHint(orientation = 1, preferredPackage = null)?.imePackage)
+        assertNull(cache.latestAttachmentHint(orientation = 2, preferredPackage = gboard))
+    }
+
+    @Test
+    fun `put preserves existing windowBounds when follow-up update omits windowBounds for same anchor`() {
+        val cache = AnchorCache()
+        val windowBounds = Bounds(965, 1381, 1075, 1497)
+        assertTrue(cache.put(portraitKey, imePortrait, micPortrait, "$gboard:id/mic", windowBounds))
+        assertFalse(cache.put(portraitKey, imePortrait, micPortrait, "$gboard:id/mic", windowBounds = null))
+        assertEquals(windowBounds, cache.resolveWindowBounds(portraitKey))
+    }
 }

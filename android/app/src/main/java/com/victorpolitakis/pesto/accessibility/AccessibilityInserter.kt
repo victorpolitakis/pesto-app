@@ -34,11 +34,22 @@ class AccessibilityInserter @Inject constructor(
     private val log: PestoLog,
 ) : Inserter {
     override suspend fun insert(text: String, terms: Set<String>): InsertMethod {
+        val rawNode = withContext(Dispatchers.IO) { bridge.rawFocusedNode() }
         val node = withContext(Dispatchers.IO) { bridge.focusedNode() }
         val editor = bridge.editorInfo
+        val editorValid = editor != null &&
+            !editor.packageName.isNullOrBlank() &&
+            editor.inputType != android.text.InputType.TYPE_NULL
         // C7, checked again at insertion: the focus may have moved to a password field.
-        val password = node == null || node.isPassword ||
-            (editor != null && FieldRules.inputTypeName(editor.inputType) == "password")
+        val rawPassword = try {
+            rawNode?.isPassword == true
+        } catch (_: Throwable) {
+            false
+        }
+        val password = rawPassword ||
+            node?.isPassword == true ||
+            (editor != null && FieldRules.inputTypeName(editor.inputType) == "password") ||
+            (node == null && !editorValid)
         if (password) return clipboard(text, "no_field_or_password")
 
         val around = readAround(BEFORE, AFTER)
@@ -59,16 +70,19 @@ class AccessibilityInserter @Inject constructor(
                 log.event("insert commitText not verified, falling back")
             }
             // The window is cut at BEFORE/AFTER chars: setText from it would delete the rest of the field.
-            if (windowIsWholeField(around.offset, all.length - end) &&
-                setText(node!!, all.substring(0, end), piece, all.substring(end))
+            if (node != null &&
+                windowIsWholeField(around.offset, all.length - end) &&
+                setText(node, all.substring(0, end), piece, all.substring(end))
             ) {
                 return InsertMethod.SET_TEXT
             }
-        } else {
-            val current = if (node!!.isShowingHintText) "" else node.text?.toString().orEmpty()
+        } else if (node != null) {
+            val current = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
             val end = node.textSelectionEnd.takeIf { it in 0..current.length } ?: current.length
             val piece = TextJoiner.join(current.substring(0, end), current.substring(end), text, terms)
             if (setText(node, current.substring(0, end), piece, current.substring(end))) return InsertMethod.SET_TEXT
+        } else if (bridge.commitText(text)) {
+            return InsertMethod.COMMIT_TEXT
         }
         return clipboard(text, "insertion_failed")
     }

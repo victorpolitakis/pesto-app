@@ -170,4 +170,39 @@ class UpdateSchedulerTest {
             ),
         )
     }
+
+    @Test
+    fun `requestNow bypasses active cooldown and cancels pending delayed run`() {
+        scheduler.request(UpdateUrgency.IMMEDIATE) // runs at 1000
+        now = 1004L
+        scheduler.request(UpdateUrgency.IMMEDIATE) // scheduled for 1016
+        assertEquals(1016L, pendingAt)
+
+        now = 1006L
+        scheduler.requestNow() // must run immediately at 1006 despite 16ms cooldown
+        assertEquals(listOf(1000L, 1006L), runs)
+        assertNull(pendingAt)
+    }
+
+    @Test
+    fun `IME package content events are promoted to IMMEDIATE even before keyboardVisible flips`() {
+        assertEquals(
+            UpdateUrgency.IMMEDIATE,
+            UpdateScheduler.classifyEvent(
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                keyboardVisible = false,
+                hasActiveEditor = false,
+                isImePackage = true,
+            ),
+        )
+        assertEquals(
+            UpdateUrgency.IMMEDIATE,
+            UpdateScheduler.classifyEvent(
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                keyboardVisible = true,
+                hasActiveEditor = true,
+                isImePackage = true,
+            ),
+        )
+    }
 }

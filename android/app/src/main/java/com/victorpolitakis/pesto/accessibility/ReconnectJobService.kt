@@ -20,20 +20,34 @@ class ReconnectJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean = false
 
     companion object {
-        private val DELAYS_MS = longArrayOf(2_000L, 4_000L, 7_000L, 10_000L, 15_000L, 25_000L, 45_000L)
-        private const val FIRST_JOB_ID = 7_100
+        private val DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 7_000L, 10_000L, 15_000L, 25_000L, 45_000L)
+        internal const val FIRST_JOB_ID = 7_100
+        internal const val PERIODIC_JOB_ID = 7_199
+        private const val PERIODIC_INTERVAL_MS = 15L * 60L * 1_000L
 
-        /** Called when the app leaves the screen, since a killed process cannot schedule anything. */
+        /** Called on service connect, boot, task removal, and Activity stop, since a killed process cannot schedule anything. */
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
             val component = ComponentName(context, ReconnectJobService::class.java)
             DELAYS_MS.forEachIndexed { index, delay ->
-                scheduler.schedule(
-                    JobInfo.Builder(FIRST_JOB_ID + index, component)
-                        .setMinimumLatency(delay)
-                        .setOverrideDeadline(delay + 1_000L)
-                        .build(),
-                )
+                runCatching {
+                    scheduler.schedule(
+                        JobInfo.Builder(FIRST_JOB_ID + index, component)
+                            .setMinimumLatency(delay)
+                            .setOverrideDeadline(delay + 1_000L)
+                            .build(),
+                    )
+                }
+            }
+            if (scheduler.getPendingJob(PERIODIC_JOB_ID) == null) {
+                runCatching {
+                    scheduler.schedule(
+                        JobInfo.Builder(PERIODIC_JOB_ID, component)
+                            .setPeriodic(PERIODIC_INTERVAL_MS)
+                            .setPersisted(true)
+                            .build(),
+                    )
+                }
             }
         }
     }

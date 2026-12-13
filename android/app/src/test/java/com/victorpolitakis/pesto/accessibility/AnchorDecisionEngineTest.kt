@@ -180,4 +180,71 @@ class AnchorDecisionEngineTest {
         assertFalse("tall container", MicAnchor.isValidBounds(Bounds(900, 1500, 1080, 2300), imeBounds))
         assertFalse("above keyboard", MicAnchor.isValidBounds(Bounds(965, 200, 1075, 316), imeBounds))
     }
+
+    @Test
+    fun `two-phase previewCached emits cached windowBounds immediately and completeLive reconciles`() {
+        val cachedWin = Bounds(965, 1381, 1075, 1497)
+        val liveWin = Bounds(955, 1389, 1065, 1505)
+        val cache = AnchorCache().apply {
+            put(cacheKey, imeBounds, cachedAnchor, "$gboard:id/key_pos_header_power_key", cachedWin)
+        }
+        val engine = AnchorDecisionEngine(cache)
+
+        val preview = engine.previewCached(
+            field = field(),
+            keyboardVisible = true,
+            dictating = false,
+            imeBounds = imeBounds,
+            cacheKey = cacheKey,
+            nowMs = 1000L,
+        )
+        assertTrue(preview is CachedPreview.Ready)
+        assertEquals(
+            CachedAnchorMatch(cachedAnchor, cachedWin, exactSizeMatch = true),
+            (preview as CachedPreview.Ready).cached,
+        )
+
+        val liveRes = engine.completeLive(
+            field = field(),
+            keyboardVisible = true,
+            dictating = false,
+            imeBounds = imeBounds,
+            cacheKey = cacheKey,
+            nowMs = 1012L,
+            live = MicMatch(correctedAnchor, "$gboard:id/key_pos_header_power_key", viaViewId = true, boundsInWindow = liveWin),
+        )
+        assertEquals(ButtonDecision.Show(correctedAnchor), liveRes.decision)
+        assertEquals(AnchorSource.LIVE_ID, liveRes.source)
+        assertEquals(liveWin, cache.resolveWindowBounds(cacheKey))
+
+        // After live was seen, switching to emoji panel returns no cached preview and hides immediately.
+        val emojiPreview = engine.previewCached(field(), true, false, imeBounds, cacheKey, nowMs = 1050L)
+        assertTrue(emojiPreview is CachedPreview.Ready)
+        assertNull((emojiPreview as CachedPreview.Ready).cached)
+        val emojiLive = engine.completeLive(field(), true, false, imeBounds, cacheKey, nowMs = 1055L, live = null)
+        assertEquals(ButtonDecision.Hidden("no_mic_anchor"), emojiLive.decision)
+    }
+
+    @Test
+    fun `previewCached immediately blocks passwords and supports clipped slide-in height`() {
+        val cachedWin = Bounds(965, 1381, 1075, 1497)
+        val cache = AnchorCache().apply {
+            put(cacheKey, imeBounds, cachedAnchor, "$gboard:id/mic", cachedWin)
+        }
+        val engine = AnchorDecisionEngine(cache)
+
+        assertEquals(
+            CachedPreview.Hidden("password"),
+            engine.previewCached(field(isPassword = true), true, false, imeBounds, cacheKey, nowMs = 1000L),
+        )
+
+        val clippedIme = Bounds(0, 1900, 1080, 2400)
+        val clippedKey = cacheKey.copy(imeHeight = 500)
+        val clippedPreview = engine.previewCached(field(), true, false, clippedIme, clippedKey, nowMs = 1000L)
+        assertTrue(clippedPreview is CachedPreview.Ready)
+        assertEquals(
+            CachedAnchorMatch(Bounds(965, 1917, 1075, 2033), cachedWin, exactSizeMatch = false),
+            (clippedPreview as CachedPreview.Ready).cached,
+        )
+    }
 }

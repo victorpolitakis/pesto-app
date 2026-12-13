@@ -8,6 +8,8 @@
     <!-- The accessibility service runs in the foreground, see KeepAliveNotification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Wakes Pesto immediately on reboot so the accessibility service binds and pre-warms right away. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The experimental method 2 of the button (Δ12), in the release build too. Asked only with that method. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -78,6 +80,15 @@
             android:name=".accessibility.ReconnectJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".accessibility.BootCompletedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The offline model in a process of its own: under memory pressure it goes, not the accessibility service. -->
         <service
