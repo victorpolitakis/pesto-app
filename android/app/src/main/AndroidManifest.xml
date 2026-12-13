@@ -14,27 +14,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <!-- Specific HyperOS / MIUI settings actions resolved before launch (Xiaomi-family phones only). -->
-        <intent>
-            <action android:name="com.miui.securitycenter.action.POWER_SETTINGS" />
-        </intent>
-        <intent>
-            <action android:name="miui.intent.action.POWER_BATTERY" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.POWER_USAGE_SUMMARY" />
-        </intent>
+        <!-- HyperOS / MIUI Autostart list action resolved before launch (Xiaomi-family phones only). -->
         <intent>
             <action android:name="miui.intent.action.OP_AUTO_START" />
-        </intent>
-        <intent>
-            <action android:name="com.miui.securitycenter.action.SECURITYCENTER_SETTINGS" />
-        </intent>
-        <intent>
-            <action android:name="miui.intent.action.OPTIMIZE_MANAGE" />
-        </intent>
-        <intent>
-            <action android:name="miui.intent.action.SECURITY_CENTER" />
         </intent>
     </queries>
 

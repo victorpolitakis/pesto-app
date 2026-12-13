@@ -22,16 +22,18 @@ private val Context.permissionStore by preferencesDataStore("permissions")
 /** Snapshot of persisted HyperOS keep-alive onboarding state (survives rotation & process death). */
 data class XiaomiSetupProgress(
     val setupVersion: Int = 0,
-    val stepIndex: Int = 0,
     val confirmedSteps: Set<HyperOsStep> = emptySet(),
     val settingsOpenedSteps: Set<HyperOsStep> = emptySet(),
     val recoveryActive: Boolean = false,
     val recoveryKind: HyperOsKillKind? = null,
 ) {
+    val settingsOpened: Boolean
+        get() = HyperOsStep.AUTOSTART_BATTERY in settingsOpenedSteps
+
     /**
-     * True once the user finished or skipped the v2 HyperOS steps and no kill-recovery prompt
-     * is pending. Users who only passed the legacy `xiaomi_shown` flag have `setupVersion == 0`,
-     * so they see the new steps once.
+     * True once the user finished or skipped the v2 HyperOS setup (including the earlier 3-step
+     * v2 flow) and no kill-recovery prompt is pending. Users who only passed the legacy
+     * `xiaomi_shown` flag have `setupVersion == 0`, so they see the guided step once.
      */
     val isOnboardingDone: Boolean
         get() = setupVersion >= PermissionPrefs.CURRENT_XIAOMI_SETUP_VERSION && !recoveryActive
@@ -39,8 +41,8 @@ data class XiaomiSetupProgress(
 
 /**
  * What C3 remembers: whether the user has already answered "Deny" for the
- * microphone, HyperOS keep-alive progress (versioned so v1 users see the new
- * lock-screen step once), and whether accessibility was previously granted
+ * microphone, HyperOS keep-alive progress (versioned so v1 users see the guided
+ * Autostart + battery screen once), and whether accessibility was previously granted
  * (for one-shot recovery after a HyperOS force-stop / LockScreenClean / SwipeUpClean kill).
  *
  * For the microphone: only an actual deny counts: a dialog closed without an
@@ -65,11 +67,8 @@ class PermissionPrefs internal constructor(private val store: DataStore<Preferen
     private val xiaomiRecoveryKind = stringPreferencesKey("xiaomi_recovery_kind")
 
     val xiaomiProgress: Flow<XiaomiSetupProgress> = store.data.map { prefs ->
-        val rawIndex = prefs[xiaomiStepIndex] ?: 0
-        val clampedIndex = rawIndex.coerceIn(0, HyperOsStep.entries.lastIndex)
         XiaomiSetupProgress(
             setupVersion = prefs[xiaomiSetupVersion] ?: 0,
-            stepIndex = clampedIndex,
             confirmedSteps = prefs[xiaomiConfirmedSteps].orEmpty().mapNotNull(HyperOsStep::fromId).toSet(),
             settingsOpenedSteps = prefs[xiaomiSettingsOpenedSteps].orEmpty().mapNotNull(HyperOsStep::fromId).toSet(),
             recoveryActive = prefs[xiaomiRecoveryActive] == true,
@@ -85,55 +84,50 @@ class PermissionPrefs internal constructor(private val store: DataStore<Preferen
 
     suspend fun isXiaomiSetupDone(): Boolean = xiaomiProgress.first().isOnboardingDone
 
-    suspend fun setXiaomiStepIndex(index: Int) {
-        val clamped = index.coerceIn(0, HyperOsStep.entries.lastIndex)
-        store.edit { it[xiaomiStepIndex] = clamped }
-    }
-
-    suspend fun markXiaomiSettingsOpened(step: HyperOsStep) {
+    suspend fun markXiaomiSettingsOpened(step: HyperOsStep = HyperOsStep.AUTOSTART_BATTERY) {
         store.edit { prefs ->
             prefs[xiaomiSettingsOpenedSteps] = prefs[xiaomiSettingsOpenedSteps].orEmpty() + step.id
         }
     }
 
-    /** Records user self-confirmation for [step] and either advances to [nextIndex] or finishes setup. */
-    suspend fun confirmXiaomiStep(step: HyperOsStep, nextIndex: Int?) {
+    /** Records user self-confirmation for Autostart & battery and finishes onboarding/recovery. */
+    suspend fun confirmXiaomiSetup() {
         store.edit { prefs ->
-            prefs[xiaomiConfirmedSteps] = prefs[xiaomiConfirmedSteps].orEmpty() + step.id
-            advanceOrFinish(prefs, nextIndex)
+            prefs[xiaomiConfirmedSteps] = prefs[xiaomiConfirmedSteps].orEmpty() + HyperOsStep.AUTOSTART_BATTERY.id
+            finishSetup(prefs)
         }
     }
 
-    /** Skips the current step and either advances to [nextIndex] or finishes setup. */
-    suspend fun skipXiaomiStep(nextIndex: Int?) {
+    /** Skips the HyperOS setup and marks onboarding/recovery complete. */
+    suspend fun skipXiaomiSetup() {
         store.edit { prefs ->
-            advanceOrFinish(prefs, nextIndex)
+            finishSetup(prefs)
         }
     }
 
     /**
      * Dismisses the screen without blocking the app. Any active kill-recovery prompt is cleared
-     * so the same exit event never nags again; during initial onboarding, the current step index
-     * is preserved so resuming continues where the user left off.
+     * so the same exit event never nags again; during initial onboarding, completion is left
+     * pending so the user can still finish it on a later visit.
      */
     suspend fun dismissXiaomiSetup() {
         store.edit { prefs ->
             if (prefs[xiaomiRecoveryActive] == true) {
                 prefs[xiaomiRecoveryActive] = false
                 prefs.remove(xiaomiRecoveryKind)
-                prefs[xiaomiStepIndex] = 0
+                prefs.remove(xiaomiStepIndex)
                 prefs.remove(xiaomiSettingsOpenedSteps)
             }
         }
     }
 
-    /** Reopening from Settings after completion starts cleanly at step 0 without undoing completion. */
+    /** Reopening from Settings after completion starts cleanly without undoing completion. */
     suspend fun prepareXiaomiFromSettings() {
         store.edit { prefs ->
             val version = prefs[xiaomiSetupVersion] ?: 0
             val recovery = prefs[xiaomiRecoveryActive] == true
             if (version >= CURRENT_XIAOMI_SETUP_VERSION && !recovery) {
-                prefs[xiaomiStepIndex] = 0
+                prefs.remove(xiaomiStepIndex)
                 prefs.remove(xiaomiSettingsOpenedSteps)
             }
         }
@@ -151,35 +145,32 @@ class PermissionPrefs internal constructor(private val store: DataStore<Preferen
 
     /**
      * Atomically records [event]'s timestamp as handled (so it can never trigger twice) and
-     * activates the recovery pass from step 0 with the one-sentence explanation.
+     * activates the recovery prompt with the one-sentence explanation.
      */
     suspend fun beginKillRecovery(event: HyperOsKillEvent) {
         store.edit { prefs ->
             prefs[lastHandledKillTimestamp] = event.timestamp
             prefs[xiaomiRecoveryActive] = true
             prefs[xiaomiRecoveryKind] = event.kind.name
-            prefs[xiaomiStepIndex] = 0
+            prefs.remove(xiaomiStepIndex)
             prefs.remove(xiaomiSettingsOpenedSteps)
         }
     }
 
-    private fun advanceOrFinish(prefs: androidx.datastore.preferences.core.MutablePreferences, nextIndex: Int?) {
-        if (nextIndex != null && nextIndex in HyperOsStep.entries.indices) {
-            prefs[xiaomiStepIndex] = nextIndex
-        } else {
-            prefs[xiaomiSetupVersion] = CURRENT_XIAOMI_SETUP_VERSION
-            prefs[legacyXiaomiShown] = true
-            prefs[xiaomiRecoveryActive] = false
-            prefs.remove(xiaomiRecoveryKind)
-            prefs[xiaomiStepIndex] = 0
-            prefs.remove(xiaomiSettingsOpenedSteps)
-        }
+    private fun finishSetup(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        prefs[xiaomiSetupVersion] = CURRENT_XIAOMI_SETUP_VERSION
+        prefs[legacyXiaomiShown] = true
+        prefs[xiaomiRecoveryActive] = false
+        prefs.remove(xiaomiRecoveryKind)
+        prefs.remove(xiaomiStepIndex)
+        prefs.remove(xiaomiSettingsOpenedSteps)
     }
 
     companion object {
         /**
-         * Version 1 was the legacy single `xiaomi_shown` boolean (without the lock-screen setting).
-         * Version 2 adds the 3-step HyperOS flow including "Clear memory when device is locked".
+         * Version 1 was the legacy single `xiaomi_shown` boolean.
+         * Version 2 is the guided HyperOS flow (both the prior 3-step and simplified 1-step flows
+         * share v2 so users who completed or skipped the 3-step version are not asked again).
          */
         const val CURRENT_XIAOMI_SETUP_VERSION = 2
     }

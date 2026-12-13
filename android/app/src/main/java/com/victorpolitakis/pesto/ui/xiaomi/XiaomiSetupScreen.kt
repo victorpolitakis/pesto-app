@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -27,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -42,16 +40,17 @@ import com.victorpolitakis.pesto.ui.theme.PestoTheme
 
 /** User actions on the Xiaomi / HyperOS keep-alive setup screen. */
 class XiaomiSetupActions(
+    val onOpenAccessibility: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onOpenAutostartList: () -> Unit = {},
-    val onConfirmStep: () -> Unit = {},
-    val onSkipStep: () -> Unit = {},
-    val onPreviousStep: () -> Unit = {},
+    val onConfirm: () -> Unit = {},
+    val onSkip: () -> Unit = {},
     val onClose: () -> Unit = {},
 )
 
 @Composable
 fun XiaomiSetupRoute(
+    onOpenAccessibility: () -> Unit,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: XiaomiSetupViewModel = hiltViewModel(),
@@ -60,17 +59,15 @@ fun XiaomiSetupRoute(
     LaunchedEffect(viewModel) {
         viewModel.finished.collect { onFinished() }
     }
-    BackHandler {
-        if (state.isFirstStep) viewModel.onClose() else viewModel.onPreviousStep()
-    }
+    BackHandler { viewModel.onClose() }
     XiaomiSetupScreen(
         state = state,
         actions = XiaomiSetupActions(
+            onOpenAccessibility = onOpenAccessibility,
             onOpenSettings = viewModel::onOpenSettings,
             onOpenAutostartList = viewModel::onOpenAutostartList,
-            onConfirmStep = viewModel::onConfirmStep,
-            onSkipStep = viewModel::onSkipStep,
-            onPreviousStep = viewModel::onPreviousStep,
+            onConfirm = viewModel::onConfirm,
+            onSkip = viewModel::onSkip,
             onClose = viewModel::onClose,
         ),
         modifier = modifier,
@@ -78,8 +75,9 @@ fun XiaomiSetupRoute(
 }
 
 /**
- * Guided 3-step Xiaomi / HyperOS keep-alive screen. Every step is self-confirmed
- * (Android/HyperOS has no public API to verify these settings) and skippable.
+ * Single-screen Xiaomi / HyperOS keep-alive screen for Autostart and unrestricted battery,
+ * plus one-shot kill recovery with direct access to Accessibility settings and an optional
+ * recents-lock tip. Self-confirmed and skippable.
  * TODO(phase 6): final layout, visuals, and polish with the design.
  */
 @Composable
@@ -91,9 +89,6 @@ fun XiaomiSetupScreen(
     Column(modifier.fillMaxSize().testTag("screen_xiaomi_setup")) {
         PestoTopBar(stringResource(R.string.xiaomi_setup_title), onBack = actions.onClose)
         if (!state.loading) {
-            val stepNumber = state.stepIndex + 1
-            val progressText = stringResource(R.string.xiaomi_setup_step_counter, stepNumber, state.totalSteps)
-            val progressCd = stringResource(R.string.cd_xiaomi_progress, stepNumber, state.totalSteps)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -102,23 +97,19 @@ fun XiaomiSetupScreen(
                     .testTag("xiaomi_setup_scroll"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = progressText,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("xiaomi_step_counter"),
-                )
-                LinearProgressIndicator(
-                    progress = { stepNumber.toFloat() / state.totalSteps.toFloat() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = progressCd }
-                        .testTag("xiaomi_step_progress"),
-                )
                 state.killKind?.let { kind ->
                     KillRecoveryBanner(kind)
+                    Button(
+                        onClick = actions.onOpenAccessibility,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("xiaomi_open_accessibility"),
+                    ) {
+                        Text(stringResource(R.string.xiaomi_recovery_accessibility_action))
+                    }
                 }
-                StepCard(step = state.step, showFallbackDirections = state.showFallbackDirections)
+                AutostartBatteryCard(showFallbackDirections = state.showFallbackDirections)
                 Text(
                     text = stringResource(R.string.xiaomi_setup_self_confirm_note),
                     style = MaterialTheme.typography.bodySmall,
@@ -126,7 +117,10 @@ fun XiaomiSetupScreen(
                     modifier = Modifier.testTag("xiaomi_self_confirm_note"),
                 )
                 Spacer(Modifier.height(4.dp))
-                StepButtons(state = state, actions = actions)
+                SetupButtons(state = state, actions = actions)
+                if (state.killKind != null) {
+                    RecentsTipCard()
+                }
             }
         }
     }
@@ -153,30 +147,32 @@ private fun KillRecoveryBanner(kind: HyperOsKillKind, modifier: Modifier = Modif
 }
 
 @Composable
-private fun StepCard(
-    step: HyperOsStep,
+private fun AutostartBatteryCard(
     showFallbackDirections: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val copy = stepCopy(step)
-    OutlinedCard(modifier = modifier.fillMaxWidth().testTag("xiaomi_step_card_${step.id}")) {
+    OutlinedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("xiaomi_step_card_${HyperOsStep.AUTOSTART_BATTERY.id}"),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = stringResource(copy.title),
+                text = stringResource(R.string.xiaomi_step_autostart_battery_title),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() }.testTag("xiaomi_step_title"),
             )
             Text(
-                text = stringResource(copy.why),
+                text = stringResource(R.string.xiaomi_step_autostart_battery_why),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("xiaomi_step_why"),
             )
             Text(
-                text = stringResource(copy.what),
+                text = stringResource(R.string.xiaomi_step_autostart_battery_what),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.testTag("xiaomi_step_what"),
             )
@@ -193,22 +189,44 @@ private fun StepCard(
 }
 
 @Composable
-private fun StepButtons(
+private fun RecentsTipCard(modifier: Modifier = Modifier) {
+    OutlinedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .testTag("xiaomi_recents_tip"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.xiaomi_recents_tip_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = stringResource(R.string.xiaomi_recents_tip),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupButtons(
     state: XiaomiSetupState,
     actions: XiaomiSetupActions,
     modifier: Modifier = Modifier,
 ) {
-    val copy = stepCopy(state.step)
-    val confirmLabel = stringResource(
-        if (state.isLastStep) R.string.xiaomi_setup_done_finish else R.string.xiaomi_setup_done_next,
-    )
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.settingsOpenedForStep) {
+        if (state.settingsOpened) {
             Button(
-                onClick = actions.onConfirmStep,
+                onClick = actions.onConfirm,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_confirm"),
             ) {
-                Text(confirmLabel)
+                Text(stringResource(R.string.xiaomi_setup_done))
             }
             OutlinedButton(
                 onClick = actions.onOpenSettings,
@@ -217,20 +235,29 @@ private fun StepButtons(
                 Text(stringResource(R.string.xiaomi_setup_open_again))
             }
         } else {
-            Button(
-                onClick = actions.onOpenSettings,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_open_settings"),
-            ) {
-                Text(stringResource(copy.action))
+            if (state.killKind == null) {
+                Button(
+                    onClick = actions.onOpenSettings,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_open_settings"),
+                ) {
+                    Text(stringResource(R.string.xiaomi_step_autostart_battery_action))
+                }
+            } else {
+                OutlinedButton(
+                    onClick = actions.onOpenSettings,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_open_settings"),
+                ) {
+                    Text(stringResource(R.string.xiaomi_step_autostart_battery_action))
+                }
             }
             OutlinedButton(
-                onClick = actions.onConfirmStep,
+                onClick = actions.onConfirm,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_confirm"),
             ) {
-                Text(confirmLabel)
+                Text(stringResource(R.string.xiaomi_setup_done))
             }
         }
-        if (state.step == HyperOsStep.AUTOSTART_BATTERY && state.canOpenAutostartList) {
+        if (state.canOpenAutostartList) {
             OutlinedButton(
                 onClick = actions.onOpenAutostartList,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_open_autostart_list"),
@@ -238,49 +265,13 @@ private fun StepButtons(
                 Text(stringResource(R.string.xiaomi_step_autostart_list_action))
             }
         }
-        if (!state.isFirstStep) {
-            TextButton(
-                onClick = actions.onPreviousStep,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_previous"),
-            ) {
-                Text(stringResource(R.string.xiaomi_setup_previous))
-            }
-        }
         TextButton(
-            onClick = actions.onSkipStep,
+            onClick = actions.onSkip,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("xiaomi_skip"),
         ) {
             Text(stringResource(R.string.xiaomi_setup_skip))
         }
     }
-}
-
-private data class StepCopy(
-    @param:StringRes val title: Int,
-    @param:StringRes val why: Int,
-    @param:StringRes val what: Int,
-    @param:StringRes val action: Int,
-)
-
-private fun stepCopy(step: HyperOsStep): StepCopy = when (step) {
-    HyperOsStep.LOCK_SCREEN_CLEAN -> StepCopy(
-        title = R.string.xiaomi_step_lock_clean_title,
-        why = R.string.xiaomi_step_lock_clean_why,
-        what = R.string.xiaomi_step_lock_clean_what,
-        action = R.string.xiaomi_step_lock_clean_action,
-    )
-    HyperOsStep.AUTOSTART_BATTERY -> StepCopy(
-        title = R.string.xiaomi_step_autostart_battery_title,
-        why = R.string.xiaomi_step_autostart_battery_why,
-        what = R.string.xiaomi_step_autostart_battery_what,
-        action = R.string.xiaomi_step_autostart_battery_action,
-    )
-    HyperOsStep.LOCK_IN_RECENTS -> StepCopy(
-        title = R.string.xiaomi_step_lock_recents_title,
-        why = R.string.xiaomi_step_lock_recents_why,
-        what = R.string.xiaomi_step_lock_recents_what,
-        action = R.string.xiaomi_step_lock_recents_action,
-    )
 }
 
 @StringRes
@@ -292,15 +283,10 @@ private fun killBannerTextRes(kind: HyperOsKillKind): Int = when (kind) {
 
 @Preview
 @Composable
-private fun XiaomiSetupStep1Preview() {
+private fun XiaomiSetupOnboardingPreview() {
     PestoTheme {
         XiaomiSetupScreen(
-            state = XiaomiSetupState(
-                stepIndex = 0,
-                step = HyperOsStep.LOCK_SCREEN_CLEAN,
-                killKind = HyperOsKillKind.LOCK_SCREEN_CLEAN,
-                loading = false,
-            ),
+            state = XiaomiSetupState(loading = false),
             actions = XiaomiSetupActions(),
         )
     }
@@ -308,14 +294,13 @@ private fun XiaomiSetupStep1Preview() {
 
 @Preview(fontScale = 1.5f)
 @Composable
-private fun XiaomiSetupStep2LargeFontPreview() {
+private fun XiaomiSetupRecoveryLargeFontPreview() {
     PestoTheme {
         XiaomiSetupScreen(
             state = XiaomiSetupState(
-                stepIndex = 1,
-                step = HyperOsStep.AUTOSTART_BATTERY,
-                settingsOpenedForStep = true,
+                settingsOpened = true,
                 canOpenAutostartList = true,
+                killKind = HyperOsKillKind.LOCK_SCREEN_CLEAN,
                 loading = false,
             ),
             actions = XiaomiSetupActions(),

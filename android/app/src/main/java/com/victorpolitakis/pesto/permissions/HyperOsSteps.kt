@@ -14,22 +14,16 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 
 /**
- * The three Xiaomi / HyperOS keep-alive steps that stop HyperOS from force-stopping
- * Pesto and stripping its accessibility grant.
+ * The Xiaomi / HyperOS keep-alive step that stops HyperOS from force-stopping Pesto and
+ * stripping its accessibility grant: Autostart and per-app battery mode ("No restrictions")
+ * on Pesto's App info page.
  *
- * None of the three can be verified through public, permitted Android APIs:
- * - Lock-screen memory cleaning is stored in an undocumented OEM setting.
- * - HyperOS Autostart and per-app battery mode ("No restrictions") have no public API
- *   (Android's Doze whitelist is checked separately by [Requirement.BATTERY] and does not
- *   prevent HyperOS kills on its own).
- * - Recents task lock is private to the HyperOS launcher / Security app.
- *
- * Therefore every step has [isDetectable] == false and is self-confirmed by the user.
+ * Neither can be verified through public, permitted Android APIs (Android's Doze whitelist
+ * is checked separately by [Requirement.BATTERY] and does not prevent HyperOS kills on its own),
+ * so [isDetectable] == false and the step is self-confirmed by the user.
  */
 enum class HyperOsStep(val id: String, val isDetectable: Boolean = false) {
-    LOCK_SCREEN_CLEAN("lock_screen_clean"),
     AUTOSTART_BATTERY("autostart_battery"),
-    LOCK_IN_RECENTS("lock_in_recents"),
     ;
 
     companion object {
@@ -141,7 +135,7 @@ fun readLatestHyperOsKill(context: Context): HyperOsKillEvent? {
 
 private const val MAX_EXIT_RECORDS = 10
 
-/** Result of attempting to open the settings page for a [HyperOsStep]. */
+/** Result of attempting to open a HyperOS/Android settings page. */
 enum class OpenSettingsOutcome {
     OPENED_TARGET,
     OPENED_FALLBACK_APP_INFO,
@@ -149,16 +143,11 @@ enum class OpenSettingsOutcome {
 }
 
 /**
- * Candidate settings intents for each [HyperOsStep] plus safe resolve-before-launch
- * handling with guaranteed fallback to the app's details page.
+ * Candidate settings intents for Pesto's App info and HyperOS Autostart list, with safe
+ * resolve-before-launch handling and guaranteed fallback to the app's details page.
  */
 object HyperOsSettingsIntents {
-    const val ACTION_POWER_SETTINGS = "com.miui.securitycenter.action.POWER_SETTINGS"
-    const val ACTION_POWER_BATTERY = "miui.intent.action.POWER_BATTERY"
     const val ACTION_OP_AUTO_START = "miui.intent.action.OP_AUTO_START"
-    const val ACTION_SECURITYCENTER_SETTINGS = "com.miui.securitycenter.action.SECURITYCENTER_SETTINGS"
-    const val ACTION_OPTIMIZE_MANAGE = "miui.intent.action.OPTIMIZE_MANAGE"
-    const val ACTION_SECURITY_CENTER = "miui.intent.action.SECURITY_CENTER"
 
     data class Candidate(val intent: Intent, val isFallback: Boolean = false)
 
@@ -166,32 +155,14 @@ object HyperOsSettingsIntents {
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())
 
     /**
-     * Ordered candidates for [step]. Undocumented HyperOS/MIUI actions come first and
-     * fall back to Android's standard App Info page.
-     *
-     * For [HyperOsStep.AUTOSTART_BATTERY], App Info is itself the target because on
-     * HyperOS it opens Pesto directly with both Autostart and Battery ("No restrictions").
+     * App Info is the primary target because on HyperOS it opens Pesto directly with both
+     * Autostart and Battery ("No restrictions").
      */
-    fun candidatesFor(step: HyperOsStep, packageName: String): List<Candidate> = when (step) {
-        HyperOsStep.LOCK_SCREEN_CLEAN -> listOf(
-            Candidate(Intent(ACTION_POWER_SETTINGS)),
-            Candidate(Intent(ACTION_POWER_BATTERY)),
-            Candidate(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)),
-            Candidate(Intent(ACTION_SECURITY_CENTER)),
-            Candidate(appDetailsIntent(packageName), isFallback = true),
-        )
-        HyperOsStep.AUTOSTART_BATTERY -> listOf(
-            Candidate(appDetailsIntent(packageName), isFallback = false),
-        )
-        HyperOsStep.LOCK_IN_RECENTS -> listOf(
-            Candidate(Intent(ACTION_SECURITYCENTER_SETTINGS)),
-            Candidate(Intent(ACTION_OPTIMIZE_MANAGE)),
-            Candidate(Intent(ACTION_SECURITY_CENTER)),
-            Candidate(appDetailsIntent(packageName), isFallback = true),
-        )
-    }
+    fun autostartBatteryCandidates(packageName: String): List<Candidate> = listOf(
+        Candidate(appDetailsIntent(packageName), isFallback = false),
+    )
 
-    /** Secondary shortcut for Step 2 when a HyperOS build keeps Autostart in its own list. */
+    /** Secondary shortcut when a HyperOS build keeps Autostart in its own list. */
     fun autostartListCandidates(packageName: String): List<Candidate> = listOf(
         Candidate(Intent(ACTION_OP_AUTO_START)),
         Candidate(appDetailsIntent(packageName), isFallback = true),
@@ -226,15 +197,15 @@ object HyperOsSettingsIntents {
     }
 }
 
-/** Opens the closest available HyperOS/Android settings page for each [HyperOsStep]. */
+/** Opens Pesto's App info or HyperOS Autostart list. */
 class HyperOsSettingsOpener @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val log: PestoLog,
 ) {
     fun canOpenAutostartList(): Boolean = isResolvable(Intent(HyperOsSettingsIntents.ACTION_OP_AUTO_START))
 
-    fun openStep(step: HyperOsStep): OpenSettingsOutcome =
-        open(HyperOsSettingsIntents.candidatesFor(step, context.packageName))
+    fun openAutostartBattery(): OpenSettingsOutcome =
+        open(HyperOsSettingsIntents.autostartBatteryCandidates(context.packageName))
 
     fun openAutostartList(): OpenSettingsOutcome =
         open(HyperOsSettingsIntents.autostartListCandidates(context.packageName))

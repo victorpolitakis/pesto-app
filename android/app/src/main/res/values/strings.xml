@@ -24,7 +24,7 @@
     <string name="req_microphone">Microphone</string>
     <string name="req_accessibility">Pesto accessibility service</string>
     <string name="req_battery">Battery optimization exemption</string>
-    <string name="req_xiaomi">Xiaomi: keep Pesto running (lock-screen memory, Autostart, battery, recents)</string>
+    <string name="req_xiaomi">Xiaomi: Autostart and unrestricted battery</string>
     <string name="req_overlay">Display over other apps (experimental method 2)</string>
     <string name="req_pairing">Pair this device with the backend (pairing code)</string>
     <string name="toast_enable_accessibility">Turn on Pesto in Downloaded apps</string>
@@ -239,36 +239,27 @@
     <!-- Δ12: what method 2 costs. -->
     <string name="settings_overlay_application_explained">Needs one extra permission, and Android shows a permanent notification (“Pesto is displaying over other apps”) while it is selected.</string>
     <string name="settings_xiaomi">Xiaomi</string>
-    <string name="settings_xiaomi_explained">Three HyperOS settings keep Pesto’s accessibility access from being turned off: lock-screen memory cleaning, Autostart with unrestricted battery, and locking Pesto in recents.</string>
-    <string name="settings_xiaomi_open">Keep-alive steps</string>
+    <string name="settings_xiaomi_explained">Autostart and unrestricted battery keep HyperOS from stopping Pesto in the background.</string>
+    <string name="settings_xiaomi_open">Autostart &amp; battery</string>
 
-    <!-- HyperOS / Xiaomi keep-alive onboarding steps. -->
+    <!-- HyperOS / Xiaomi keep-alive setup and recovery. -->
     <string name="xiaomi_setup_title">Keep Pesto running</string>
-    <string name="xiaomi_setup_step_counter">Step %1$d of %2$d</string>
-    <string name="cd_xiaomi_progress">Step %1$d of %2$d</string>
     <string name="xiaomi_setup_self_confirm_note">Pesto can’t check this setting automatically — confirm once you’ve changed it.</string>
-    <string name="xiaomi_setup_done_next">I’ve done this — Next</string>
-    <string name="xiaomi_setup_done_finish">I’ve done this — Finish</string>
+    <string name="xiaomi_setup_done">I’ve done this</string>
     <string name="xiaomi_setup_skip">Skip</string>
-    <string name="xiaomi_setup_previous">Previous</string>
     <string name="xiaomi_setup_open_again">Open settings again</string>
-    <string name="xiaomi_setup_fallback_note">Couldn’t open that page directly. Follow the steps above in Security or Settings.</string>
-    <string name="xiaomi_kill_lock_screen">HyperOS stopped Pesto when the screen locked and turned off its accessibility access — check these steps so it stays on.</string>
-    <string name="xiaomi_kill_swipe_up">HyperOS stopped Pesto when it was cleared from recents and turned off its accessibility access — check these steps so it stays on.</string>
-    <string name="xiaomi_kill_force_stop">Pesto was force-stopped and lost its accessibility access — check these steps so HyperOS doesn’t stop it again.</string>
-    <string name="xiaomi_step_lock_clean_title">Don’t clear memory when locked</string>
-    <string name="xiaomi_step_lock_clean_why">HyperOS force-stops background apps after the screen locks, which turns off Pesto’s accessibility access.</string>
-    <string name="xiaomi_step_lock_clean_what">Open Battery settings (gear icon in Security → Battery), find “Clear memory when device is locked” (or similar), and set it to Never.</string>
-    <string name="xiaomi_step_lock_clean_action">Open Battery settings</string>
+    <string name="xiaomi_setup_fallback_note">Couldn’t open that page directly. Open App info for Pesto in Settings.</string>
+    <string name="xiaomi_kill_lock_screen">HyperOS stopped Pesto when the screen locked and turned off its accessibility access.</string>
+    <string name="xiaomi_kill_swipe_up">HyperOS stopped Pesto when it was cleared from recents and turned off its accessibility access.</string>
+    <string name="xiaomi_kill_force_stop">Pesto was force-stopped and lost its accessibility access.</string>
+    <string name="xiaomi_recovery_accessibility_action">Open accessibility settings</string>
     <string name="xiaomi_step_autostart_battery_title">Autostart and unrestricted battery</string>
     <string name="xiaomi_step_autostart_battery_why">Without these, HyperOS freezes Pesto in the background or fails to restart it after a reboot.</string>
     <string name="xiaomi_step_autostart_battery_what">In Pesto’s App info, turn on Autostart (or Background autostart) and set Battery to “No restrictions”.</string>
     <string name="xiaomi_step_autostart_battery_action">Open App info</string>
     <string name="xiaomi_step_autostart_list_action">Open Autostart list</string>
-    <string name="xiaomi_step_lock_recents_title">Lock Pesto in Recents</string>
-    <string name="xiaomi_step_lock_recents_why">Clearing all recent apps stops Pesto unless it is locked.</string>
-    <string name="xiaomi_step_lock_recents_what">Open Recents, long-press Pesto and tap the lock icon — or open Security settings → Boost speed → Lock apps and turn on Pesto.</string>
-    <string name="xiaomi_step_lock_recents_action">Open Security settings</string>
+    <string name="xiaomi_recents_tip_title">Optional tip</string>
+    <string name="xiaomi_recents_tip">If this keeps happening, you can also lock Pesto in Recents: open Recents, long-press Pesto, and tap the lock icon.</string>
     <string name="settings_backend">Backend connection</string>
     <string name="settings_backend_url">Address</string>
     <string name="settings_backend_status">The backend</string>

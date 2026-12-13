@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                     openSettings = vm.openSettings,
                     onRequest = actions::request,
                     openXiaomiSetup = vm.openXiaomiSetup,
-                    onXiaomiSetupActiveChanged = vm::setXiaomiSetupActive,
+                    onXiaomiSetupActiveChanged = { active -> if (vm.syncXiaomiSetupActive(active)) launchAskNext() },
                     onXiaomiSetupFinished = ::launchAskNext,
                 )
             }

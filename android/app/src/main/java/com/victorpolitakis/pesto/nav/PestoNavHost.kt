@@ -112,7 +112,9 @@ fun PestoNavHost(
     }
     val entry by navController.currentBackStackEntryAsState()
     val xiaomiSetupActive = entry?.destination?.hasRoute<Routes.XiaomiSetup>() == true
-    LaunchedEffect(xiaomiSetupActive) { onXiaomiSetupActiveChanged(xiaomiSetupActive) }
+    LaunchedEffect(entry) {
+        if (entry != null) onXiaomiSetupActiveChanged(xiaomiSetupActive)
+    }
     val current = Tab.entries.firstOrNull { tab ->
         entry?.destination?.hierarchy?.any { it.hasRoute(tab.route::class) } == true
     }
@@ -177,6 +179,7 @@ fun NavGraphBuilder.pestoDestinations(
     composable<Routes.XiaomiSetup> { entry ->
         val fromSettings = entry.toRoute<Routes.XiaomiSetup>().fromSettings
         XiaomiSetupRoute(
+            onOpenAccessibility = { onRequest(Requirement.ACCESSIBILITY) },
             onFinished = {
                 onXiaomiSetupActiveChanged(false)
                 nav.popBackStack()

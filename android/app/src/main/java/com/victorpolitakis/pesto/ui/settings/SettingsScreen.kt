@@ -420,6 +420,7 @@ private fun OverlaySection(method: OverlayMethod, onOverlayMethod: (OverlayMetho
 private fun XiaomiSection(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     Section(stringResource(R.string.settings_xiaomi), "section_xiaomi", modifier) {
         Explanation(stringResource(R.string.settings_xiaomi_explained))
+        Explanation(stringResource(R.string.xiaomi_recents_tip), Modifier.testTag("xiaomi_recents_tip"))
         OutlinedButton(onClick = onOpen, modifier = Modifier.padding(horizontal = 16.dp).testTag("xiaomi_open")) {
             Text(stringResource(R.string.settings_xiaomi_open))
         }

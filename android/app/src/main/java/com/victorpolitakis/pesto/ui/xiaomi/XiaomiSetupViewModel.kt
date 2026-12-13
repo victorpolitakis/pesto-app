@@ -20,28 +20,21 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** UI state for the guided Xiaomi / HyperOS keep-alive onboarding steps. */
+/** UI state for the single-screen Xiaomi / HyperOS keep-alive setup and kill recovery. */
 data class XiaomiSetupState(
-    val stepIndex: Int = 0,
-    val totalSteps: Int = HyperOsStep.entries.size,
-    val step: HyperOsStep = HyperOsStep.LOCK_SCREEN_CLEAN,
-    val settingsOpenedForStep: Boolean = false,
+    val settingsOpened: Boolean = false,
     val showFallbackDirections: Boolean = false,
     val canOpenAutostartList: Boolean = false,
     val killKind: HyperOsKillKind? = null,
     val loading: Boolean = true,
-) {
-    val isFirstStep: Boolean get() = stepIndex == 0
-    val isLastStep: Boolean get() = stepIndex >= totalSteps - 1
-}
+)
 
 /**
- * Coordinates the 3-step Xiaomi / HyperOS keep-alive flow.
+ * Coordinates the single-screen Xiaomi / HyperOS keep-alive setup and kill recovery.
  *
- * Progress (current step, opened-settings state, self-confirmed steps, and any active
- * kill-recovery banner) is persisted in [PermissionPrefs] DataStore and paired with
- * [SavedStateHandle] so neither rotation nor background process death while in HyperOS
- * Settings loses the user's place.
+ * Opened-settings state and any active kill-recovery banner are persisted in [PermissionPrefs]
+ * DataStore and paired with [SavedStateHandle] so neither rotation nor background process death
+ * while in HyperOS Settings loses the user's place.
  */
 @HiltViewModel
 class XiaomiSetupViewModel @Inject constructor(
@@ -54,20 +47,16 @@ class XiaomiSetupViewModel @Inject constructor(
     private val fallbackStepId = MutableStateFlow(savedStateHandle.get<String>(KEY_FALLBACK_STEP))
     private val doneChannel = Channel<Unit>(Channel.BUFFERED)
 
-    /** Emits once when the user finishes, skips the last step, or closes the screen. */
+    /** Emits once when the user confirms, skips, or closes the screen. */
     val finished: Flow<Unit> = doneChannel.receiveAsFlow()
 
     val state: StateFlow<XiaomiSetupState> = combine(
         prefs.xiaomiProgress,
         fallbackStepId,
     ) { progress, fallbackId ->
-        val step = HyperOsStep.entries[progress.stepIndex]
         XiaomiSetupState(
-            stepIndex = progress.stepIndex,
-            totalSteps = HyperOsStep.entries.size,
-            step = step,
-            settingsOpenedForStep = step in progress.settingsOpenedSteps,
-            showFallbackDirections = fallbackId == step.id,
+            settingsOpened = progress.settingsOpened,
+            showFallbackDirections = fallbackId == HyperOsStep.AUTOSTART_BATTERY.id,
             canOpenAutostartList = canOpenAutostartList,
             killKind = if (progress.recoveryActive) progress.recoveryKind else null,
             loading = false,
@@ -82,58 +71,45 @@ class XiaomiSetupViewModel @Inject constructor(
     }
 
     fun onOpenSettings() {
-        val current = state.value.step
-        val outcome = opener.openStep(current)
+        val outcome = opener.openAutostartBattery()
         val fallback = outcome != OpenSettingsOutcome.OPENED_TARGET
-        setFallbackStep(if (fallback) current.id else null)
-        viewModelScope.launch { prefs.markXiaomiSettingsOpened(current) }
+        setFallback(if (fallback) HyperOsStep.AUTOSTART_BATTERY.id else null)
+        viewModelScope.launch { prefs.markXiaomiSettingsOpened() }
     }
 
     fun onOpenAutostartList() {
-        val current = state.value.step
         val outcome = opener.openAutostartList()
         if (outcome != OpenSettingsOutcome.OPENED_TARGET) {
-            setFallbackStep(current.id)
+            setFallback(HyperOsStep.AUTOSTART_BATTERY.id)
         }
-        viewModelScope.launch { prefs.markXiaomiSettingsOpened(current) }
+        viewModelScope.launch { prefs.markXiaomiSettingsOpened() }
     }
 
-    fun onConfirmStep() {
-        val current = state.value
-        val nextIndex = if (current.isLastStep) null else current.stepIndex + 1
-        setFallbackStep(null)
+    fun onConfirm() {
+        setFallback(null)
         viewModelScope.launch {
-            prefs.confirmXiaomiStep(current.step, nextIndex)
-            if (nextIndex == null) doneChannel.trySend(Unit)
+            prefs.confirmXiaomiSetup()
+            doneChannel.trySend(Unit)
         }
     }
 
-    fun onSkipStep() {
-        val current = state.value
-        val nextIndex = if (current.isLastStep) null else current.stepIndex + 1
-        setFallbackStep(null)
+    fun onSkip() {
+        setFallback(null)
         viewModelScope.launch {
-            prefs.skipXiaomiStep(nextIndex)
-            if (nextIndex == null) doneChannel.trySend(Unit)
+            prefs.skipXiaomiSetup()
+            doneChannel.trySend(Unit)
         }
-    }
-
-    fun onPreviousStep() {
-        val current = state.value
-        if (current.isFirstStep) return
-        setFallbackStep(null)
-        viewModelScope.launch { prefs.setXiaomiStepIndex(current.stepIndex - 1) }
     }
 
     fun onClose() {
-        setFallbackStep(null)
+        setFallback(null)
         viewModelScope.launch {
             prefs.dismissXiaomiSetup()
             doneChannel.trySend(Unit)
         }
     }
 
-    private fun setFallbackStep(stepId: String?) {
+    private fun setFallback(stepId: String?) {
         fallbackStepId.value = stepId
         savedStateHandle[KEY_FALLBACK_STEP] = stepId
     }
