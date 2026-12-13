@@ -33,6 +33,7 @@ class MainViewModel internal constructor(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val wait: suspend (Long) -> Unit = ::delay,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val waitForHost: suspend () -> Boolean = { true },
 ) : ViewModel() {
     @Inject
     constructor(pairing: PairingRepository, savedStateHandle: SavedStateHandle) : this(
@@ -40,6 +41,7 @@ class MainViewModel internal constructor(
             if (pairing.isShowcase) pairing.ensureEnrolled() else pairing.backendAnswers()
         },
         savedStateHandle = savedStateHandle,
+        waitForHost = { pairing.isShowcase && !pairing.isPaired() },
     )
 
     private var flow: PermissionFlow? = null
@@ -69,7 +71,7 @@ class MainViewModel internal constructor(
         introStarted = true
         viewModelScope.launch {
             val startedAt = clock()
-            withTimeoutOrNull(maxIntroMs) {
+            val check = launch {
                 try {
                     checkHost()
                 } catch (e: CancellationException) {
@@ -78,6 +80,8 @@ class MainViewModel internal constructor(
                     // Best-effort host check / enrolment: never block or crash startup.
                 }
             }
+            // Only a first launch has something to wait for; later the host is checked behind the app.
+            if (waitForHost()) withTimeoutOrNull(maxIntroMs) { check.join() } ?: check.cancel()
             val remaining = minIntroMs - (clock() - startedAt)
             if (remaining > 0L) wait(remaining)
             _introVisible.value = false
@@ -125,7 +129,7 @@ class MainViewModel internal constructor(
     }
 
     companion object {
-        const val MIN_INTRO_MS = 600L
+        const val MIN_INTRO_MS = 300L
         const val MAX_INTRO_MS = 2_000L
         private const val KEY_XIAOMI_ACTIVE = "xiaomi_setup_active"
     }

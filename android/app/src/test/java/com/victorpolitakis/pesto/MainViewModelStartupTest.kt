@@ -47,12 +47,14 @@ class MainViewModelStartupTest {
         checkHost: suspend () -> Unit,
         minIntroMs: Long = MainViewModel.MIN_INTRO_MS,
         maxIntroMs: Long = MainViewModel.MAX_INTRO_MS,
+        waitForHost: Boolean = true,
     ) = MainViewModel(
         checkHost = checkHost,
         minIntroMs = minIntroMs,
         maxIntroMs = maxIntroMs,
         clock = { testScheduler.currentTime },
         wait = { delay(it) },
+        waitForHost = { waitForHost },
     )
 
     /** Virtual time, with the tasks that fall exactly on the new moment also run. */
@@ -72,8 +74,8 @@ class MainViewModelStartupTest {
         vm.startIntroIfNeeded()
         assertTrue("the intro is on at cold start", vm.introVisible.value)
 
-        advance(599)
-        assertTrue("the intro is still on at 599ms", vm.introVisible.value)
+        advance(299)
+        assertTrue("the intro is still on at 299ms", vm.introVisible.value)
         assertEquals("the host check is done already", 1, checks)
 
         advance(1)
@@ -91,7 +93,7 @@ class MainViewModelStartupTest {
         vm.startIntroIfNeeded()
         assertTrue(vm.introVisible.value)
 
-        advance(599)
+        advance(299)
         assertTrue("a failed check is not a reason to hide early", vm.introVisible.value)
 
         advance(1)
@@ -110,6 +112,26 @@ class MainViewModelStartupTest {
         advance(1)
         assertFalse("hidden as soon as the check ends", vm.introVisible.value)
         assertEquals(1_200, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `after the first launch a slow host does not hold the intro, and its check still finishes`() = runTest(mainDispatcher.scheduler) {
+        var checked = false
+        val vm = viewModel(
+            checkHost = {
+                delay(1_200)
+                checked = true
+            },
+            waitForHost = false,
+        )
+
+        vm.startIntroIfNeeded()
+        advance(MainViewModel.MIN_INTRO_MS)
+        assertFalse(vm.introVisible.value)
+        assertFalse(checked)
+
+        advance(1_200)
+        assertTrue("the check goes on behind the app", checked)
     }
 
     @Test
@@ -179,7 +201,7 @@ class MainViewModelStartupTest {
 
     @Test
     fun `the intro minimum and maximum are the documented ones`() {
-        assertEquals(600L, MainViewModel.MIN_INTRO_MS)
+        assertEquals(300L, MainViewModel.MIN_INTRO_MS)
         assertEquals(2_000L, MainViewModel.MAX_INTRO_MS)
     }
 
