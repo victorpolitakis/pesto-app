@@ -22,8 +22,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -51,6 +54,9 @@ interface DeviceTokenStore {
 
     /** Unpairing, or a token the backend refused (revoked). */
     suspend fun clear()
+
+    /** Random per-install identifier persisted in DataStore (never a hardware ID). */
+    suspend fun installId(): String
 }
 
 /**
@@ -66,6 +72,8 @@ class KeystoreTokenStore @Inject constructor(
 ) : DeviceTokenStore {
     private val token = MutableStateFlow<String?>(null)
     private val loaded = CompletableDeferred<Unit>()
+    private val installIdMutex = Mutex()
+    @Volatile private var cachedInstallId: String? = null
 
     init {
         scope.launch(Dispatchers.IO) {
@@ -111,6 +119,32 @@ class KeystoreTokenStore @Inject constructor(
         token.value = null
     }
 
+    override suspend fun installId(): String {
+        cachedInstallId?.let { return it }
+        return installIdMutex.withLock {
+            cachedInstallId?.let { return@withLock it }
+            val existing = context.pairingStore.data.first()[INSTALL_ID_KEY]?.takeIf { it.isNotBlank() }
+            if (existing != null) {
+                cachedInstallId = existing
+                return@withLock existing
+            }
+            val generated = ByteArray(INSTALL_ID_BYTES)
+                .also { SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it) }
+            var stored = generated
+            context.pairingStore.edit { prefs ->
+                val current = prefs[INSTALL_ID_KEY]?.takeIf { it.isNotBlank() }
+                if (current != null) {
+                    stored = current
+                } else {
+                    prefs[INSTALL_ID_KEY] = generated
+                }
+            }
+            cachedInstallId = stored
+            stored
+        }
+    }
+
     private fun key(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -147,6 +181,8 @@ class KeystoreTokenStore @Inject constructor(
         const val ALIAS = "pesto_device_token"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val TAG_BITS = 128
+        const val INSTALL_ID_BYTES = 8
         val KEY = stringPreferencesKey("device_token")
+        val INSTALL_ID_KEY = stringPreferencesKey("install_id")
     }
 }

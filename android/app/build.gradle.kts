@@ -13,11 +13,33 @@ plugins {
 // The backend URL comes from android/local.properties (not in git). The default
 // works with `adb reverse tcp:8000 tcp:8000`, and lets the build pass on CI. It is
 // not a secret: without a token it gives nothing. No token is in the build: every
-// phone gets its own with `pesto-server pair` (Δ24).
+// phone gets its own with `pesto-server pair` (Δ24). Optional showcase builds may
+// supply `pesto.backendUrl` and `pesto.showcaseSecret` via `-Ppesto.showcaseConfig=...`
+// or `android/showcase.properties` (not in git).
 val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
-val backendUrl = localProperties.getProperty("pesto.backendUrl", "ws://127.0.0.1:8000/v1/dictate")
+val showcaseProperties = Properties().apply {
+    val configured = providers.gradleProperty("pesto.showcaseConfig").orNull
+    val file = when {
+        configured != null -> rootProject.file(configured).also {
+            if (!it.isFile) throw GradleException("pesto.showcaseConfig file not found: ${it.absolutePath}")
+        }
+        else -> rootProject.file("showcase.properties").takeIf { it.isFile }
+    }
+    file?.inputStream()?.use { load(it) }
+}
+val backendUrl = showcaseProperties.getProperty("pesto.backendUrl")?.takeIf { it.isNotBlank() }?.trim()
+    ?: localProperties.getProperty("pesto.backendUrl", "ws://127.0.0.1:8000/v1/dictate")
+val showcaseSecret = showcaseProperties.getProperty("pesto.showcaseSecret")?.trim().orEmpty()
+
+fun requireSafeBuildConfigString(name: String, value: String) {
+    if (value.any { it == '"' || it == '\\' || it == '\r' || it == '\n' }) {
+        throw GradleException("$name must not contain quotes, backslashes, or line breaks")
+    }
+}
+requireSafeBuildConfigString("pesto.backendUrl", backendUrl)
+requireSafeBuildConfigString("pesto.showcaseSecret", showcaseSecret)
 
 // sherpa-onnx (Apache-2.0), the runtime of the offline model, is not on Maven: the AAR of its
 // GitHub release, checked by sha256, into app/libs (not in git). Once per checkout, CI too.
@@ -50,6 +72,7 @@ android {
         versionName = "0.3.0"
 
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        buildConfigField("String", "SHOWCASE_SECRET", "\"$showcaseSecret\"")
 
         // The offline model runs only on arm64 phones; the emulator dictation_api36 is arm64 too.
         ndk { abiFilters += "arm64-v8a" }

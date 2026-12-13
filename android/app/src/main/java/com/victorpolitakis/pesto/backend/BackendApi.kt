@@ -30,17 +30,34 @@ sealed interface PairResult {
     data class Failed(val reason: String) : PairResult
 }
 
-/** The HTTP side of the backend: the pairing, and whether it answers (Settings). */
+/** Outcome of `GET /v1/auth` with an existing device token. */
+enum class AuthCheck { VALID, UNAUTHORIZED, UNREACHABLE }
+
+/** The HTTP side of the backend: the pairing, auth check, and whether it answers (Settings). */
 interface BackendApi {
     suspend fun health(): Boolean
 
     suspend fun pair(code: String, deviceName: String): PairResult
+
+    suspend fun checkAuth(token: String): AuthCheck
+
+    suspend fun enrolShowcase(secret: String, deviceName: String, installId: String): PairResult
 }
 
 @Singleton
 class OkHttpBackendApi @Inject constructor(http: OkHttpClient, config: BackendConfig) : BackendApi {
     // The WebSocket client never times out a read (a dictation lasts minutes); these calls do.
-    private val http = http.newBuilder().readTimeout(5, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
+    private val http = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+    private val authHttp = this.http.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
+        .build()
     private val dictate = httpUrl(config.url)
 
     override suspend fun health(): Boolean = withContext(Dispatchers.IO) {
@@ -51,8 +68,32 @@ class OkHttpBackendApi @Inject constructor(http: OkHttpClient, config: BackendCo
         }
     }
 
-    override suspend fun pair(code: String, deviceName: String): PairResult = withContext(Dispatchers.IO) {
-        val body = protocolJson.encodeToString(PairRequest.serializer(), PairRequest(code, deviceName)).toRequestBody(JSON)
+    override suspend fun pair(code: String, deviceName: String): PairResult =
+        postPair(PairRequest(code = code, deviceName = deviceName))
+
+    override suspend fun checkAuth(token: String): AuthCheck = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(dictate.resolve("auth")!!)
+            .header("Authorization", "Bearer $token")
+            .build()
+        try {
+            authHttp.newCall(request).execute().use { response ->
+                when (response.code) {
+                    200 -> AuthCheck.VALID
+                    403 -> AuthCheck.UNAUTHORIZED
+                    else -> AuthCheck.UNREACHABLE
+                }
+            }
+        } catch (e: IOException) {
+            AuthCheck.UNREACHABLE
+        }
+    }
+
+    override suspend fun enrolShowcase(secret: String, deviceName: String, installId: String): PairResult =
+        postPair(PairRequest(enrolSecret = secret, deviceName = deviceName, installId = installId))
+
+    private suspend fun postPair(payload: PairRequest): PairResult = withContext(Dispatchers.IO) {
+        val body = protocolJson.encodeToString(PairRequest.serializer(), payload).toRequestBody(JSON)
         val request = Request.Builder().url(dictate.resolve("pair")!!).post(body).build()
         try {
             http.newCall(request).execute().use { response ->
