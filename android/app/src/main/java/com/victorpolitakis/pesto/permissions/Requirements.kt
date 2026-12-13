@@ -5,7 +5,6 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -67,13 +66,18 @@ class RequirementChecks @Inject constructor(
 
     /** The order with [method]: Settings show the list of the method just chosen. */
     fun order(method: OverlayMethod): List<Requirement> =
-        listOf(Requirement.MICROPHONE, Requirement.ACCESSIBILITY, Requirement.BATTERY) +
+        listOf(Requirement.MICROPHONE) +
+            // Before ACCESSIBILITY on Xiaomi-family phones so HyperOS LockScreenClean / SwipeUpClean
+            // protections are in place before the accessibility grant is enabled (and on recovery,
+            // the user fixes the cause before re-enabling accessibility).
             (if (isXiaomi) listOf(Requirement.XIAOMI) else emptyList()) +
+            listOf(Requirement.ACCESSIBILITY, Requirement.BATTERY) +
             (if (method == OverlayMethod.APPLICATION) listOf(Requirement.OVERLAY) else emptyList()) +
             Requirement.PAIRING
 
     /**
-     * [xiaomiShown]: the Xiaomi page cannot be checked, so it counts as done once it was opened.
+     * [xiaomiShown]: whether the HyperOS keep-alive steps were completed/skipped (and no kill
+     * recovery prompt is pending); these settings cannot be verified via public Android APIs.
      * [paired]: whether this phone has its token. A parameter, so this package knows nothing of the backend.
      */
     fun missing(xiaomiShown: Boolean, paired: Boolean): Set<Requirement> =
@@ -92,11 +96,10 @@ class RequirementChecks @Inject constructor(
     }
 
     /**
-     * HyperOS kills the accessibility service when the app is swiped away from
-     * recents (spike S6 on the POCO, 28/10): Autostart, battery "No restrictions"
-     * and locking the app in recents are needed. POCO and Redmi report "Xiaomi".
+     * HyperOS force-stops Pesto on lock-screen clean and swipe-up clean, which strips the
+     * accessibility grant: Xiaomi, Redmi and POCO devices need the keep-alive steps.
      */
-    val isXiaomi get() = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
+    val isXiaomi: Boolean get() = isXiaomiFamily()
 
     fun accessibilityEnabled(): Boolean {
         val ours = ComponentName(context, PestoAccessibilityService::class.java)

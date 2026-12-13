@@ -15,9 +15,9 @@ import kotlinx.coroutines.launch
 
 /**
  * What C3 and Settings do to get a requirement: Android's own dialogs and
- * settings pages, no screens of ours. Made in the Activity's onCreate: the
- * microphone dialog needs a launcher registered before the Activity starts.
- * [openPairing]: the pairing is ours, in Settings (Δ24).
+ * settings pages, plus the guided Xiaomi/HyperOS keep-alive steps and Settings pairing.
+ * Made in the Activity's onCreate: the microphone dialog needs a launcher registered
+ * before the Activity starts.
  */
 class RequirementActions(
     private val activity: ComponentActivity,
@@ -25,6 +25,7 @@ class RequirementActions(
     private val checks: RequirementChecks,
     private val log: PestoLog,
     private val openPairing: () -> Unit,
+    private val openXiaomi: () -> Unit,
 ) {
     // The result also triggers onResume, which asks for the next missing one.
     private val micRequest = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -51,15 +52,7 @@ class RequirementActions(
             }
             Requirement.BATTERY ->
                 open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
-            Requirement.XIAOMI -> activity.lifecycleScope.launch {
-                prefs.setXiaomiShown()
-                toast(R.string.toast_xiaomi)
-                // The Xiaomi permission page; App info when it does not open (other HyperOS versions).
-                val editor = Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", activity.packageName)
-                if (runCatching { activity.startActivity(editor) }.isFailure) {
-                    open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
-                }
-            }
+            Requirement.XIAOMI -> openXiaomi()
             Requirement.OVERLAY ->
                 open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri))
             Requirement.PAIRING -> openPairing()

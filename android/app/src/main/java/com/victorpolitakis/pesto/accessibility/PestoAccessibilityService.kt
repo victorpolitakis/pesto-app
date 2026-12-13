@@ -15,9 +15,15 @@ import com.victorpolitakis.pesto.dictation.Trigger
 import com.victorpolitakis.pesto.local.OfflinePreload
 import com.victorpolitakis.pesto.overlay.OverlayController
 import com.victorpolitakis.pesto.overlay.OverlayMethodProvider
+import com.victorpolitakis.pesto.permissions.PermissionPrefs
 import com.victorpolitakis.pesto.util.PestoLog
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -33,7 +39,9 @@ class PestoAccessibilityService : AccessibilityService() {
     @Inject lateinit var log: PestoLog
     @Inject lateinit var preload: OfflinePreload
     @Inject lateinit var anchorCacheStore: AnchorCacheStore
+    @Inject lateinit var permissionPrefs: PermissionPrefs
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
     private var scheduledTask: Runnable? = null
     private val scheduler = UpdateScheduler(
@@ -59,6 +67,7 @@ class PestoAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         bridge.service = this
+        serviceScope.launch { permissionPrefs.setAccessibilityEverGranted() }
         tracker = FocusTracker(bridge)
         anchorEngine = AnchorDecisionEngine(anchorCacheStore.cache)
         overlay = OverlayController(
@@ -192,6 +201,7 @@ class PestoAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         log.event("service destroyed")
         teardown()
+        serviceScope.cancel()
         super.onDestroy()
     }
 
