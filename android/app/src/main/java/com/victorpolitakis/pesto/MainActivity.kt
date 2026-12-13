@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.victorpolitakis.pesto.accessibility.ReconnectJobService
 import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.nav.PestoNavHost
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        ReconnectJobService.schedule(this)
         askJob?.cancel()
         askJob = null
         vm.onStop()
