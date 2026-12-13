@@ -22,6 +22,8 @@ data class KeyboardWindow(
     val packageName: String?,
     val bounds: Bounds,
     val root: AccessibilityNodeInfo?,
+    val windowId: Int = -1,
+    val displayId: Int = 0,
 )
 
 /** Reads the focused field and the keyboard from the service. Only the field with focus, never other text. */
@@ -41,8 +43,12 @@ class FocusTracker(private val bridge: EditorBridge) {
         var fallback: KeyboardWindow? = null
         for (window in imeWindows) {
             val rect = Rect()
+            val windowId: Int
+            val displayId: Int
             try {
                 window.getBoundsInScreen(rect)
+                windowId = window.id
+                displayId = window.displayId
             } catch (_: IllegalStateException) {
                 continue
             }
@@ -60,7 +66,7 @@ class FocusTracker(private val bridge: EditorBridge) {
             } catch (_: IllegalStateException) {
                 null
             } ?: defaultImePackage(service)
-            val info = KeyboardWindow(pkg, bounds, root)
+            val info = KeyboardWindow(pkg, bounds, root, windowId = windowId, displayId = displayId)
             if (root != null) return info
             if (fallback == null) fallback = info
         }

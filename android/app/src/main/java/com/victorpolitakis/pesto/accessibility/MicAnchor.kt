@@ -1,6 +1,7 @@
 package com.victorpolitakis.pesto.accessibility
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import com.victorpolitakis.pesto.dictation.Bounds
 
@@ -9,6 +10,7 @@ data class MicMatch(
     val bounds: Bounds,
     val viewId: String?,
     val viaViewId: Boolean,
+    val boundsInWindow: Bounds? = null,
 )
 
 /**
@@ -118,7 +120,17 @@ object MicAnchor {
         } else {
             val r = Rect().also(node::getBoundsInScreen)
             val bounds = Bounds(r.left, r.top, r.right, r.bottom)
-            if (isValidBounds(bounds, imeBounds)) MicMatch(bounds, viewId, viaViewId) else null
+            if (!isValidBounds(bounds, imeBounds)) {
+                null
+            } else {
+                val windowBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val wr = Rect().also(node::getBoundsInWindow)
+                    Bounds(wr.left, wr.top, wr.right, wr.bottom).takeIf { it.width > 0 && it.height > 0 }
+                } else {
+                    null
+                }
+                MicMatch(bounds, viewId, viaViewId, boundsInWindow = windowBounds)
+            }
         }
     } catch (_: IllegalStateException) {
         null

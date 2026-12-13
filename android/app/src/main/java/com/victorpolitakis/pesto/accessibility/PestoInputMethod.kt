@@ -13,17 +13,17 @@ import android.view.inputmethod.EditorInfo
 class PestoInputMethod(
     service: AccessibilityService,
     private val bridge: EditorBridge,
-    private val onChange: () -> Unit,
+    private val onInputChanged: (EditorInfo?) -> Unit,
 ) : InputMethod(service) {
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         bridge.editorInfo = attribute
-        onChange()
+        onInputChanged(attribute)
     }
 
     override fun onFinishInput() {
         bridge.editorInfo = null
         super.onFinishInput()
-        onChange()
+        onInputChanged(null)
     }
 }

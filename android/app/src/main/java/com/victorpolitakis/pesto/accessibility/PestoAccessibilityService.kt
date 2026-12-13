@@ -7,7 +7,10 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.EditorInfo
+import com.victorpolitakis.pesto.dictation.Bounds
 import com.victorpolitakis.pesto.dictation.ButtonDecision
 import com.victorpolitakis.pesto.dictation.DictationController
 import com.victorpolitakis.pesto.dictation.FieldRules
@@ -15,6 +18,9 @@ import com.victorpolitakis.pesto.dictation.Trigger
 import com.victorpolitakis.pesto.local.OfflinePreload
 import com.victorpolitakis.pesto.overlay.OverlayController
 import com.victorpolitakis.pesto.overlay.OverlayMethodProvider
+import com.victorpolitakis.pesto.overlay.StartInputAction
+import com.victorpolitakis.pesto.overlay.StartInputPolicy
+import com.victorpolitakis.pesto.overlay.WindowAttachmentState
 import com.victorpolitakis.pesto.permissions.PermissionPrefs
 import com.victorpolitakis.pesto.util.PestoLog
 import dagger.Lazy
@@ -57,13 +63,16 @@ class PestoAccessibilityService : AccessibilityService() {
         },
         onUpdate = ::update,
     )
+    private val attachment = WindowAttachmentState()
+    private val earlyAttachRunnables = mutableListOf<Runnable>()
+    private var pendingNoMicHide: Runnable? = null
+
     private var overlay: OverlayController? = null
     private var tracker: FocusTracker? = null
     private var anchorEngine: AnchorDecisionEngine? = null
     private var snapshot: Snapshot? = null
     private var lastDecision: String? = null
     private var buttonShown = false
-    private var lastKeyboardVisible = false
 
     override fun onServiceConnected() {
         bridge.service = this
@@ -83,25 +92,143 @@ class PestoAccessibilityService : AccessibilityService() {
     }
 
     override fun onCreateInputMethod(): InputMethod =
-        PestoInputMethod(this, bridge) { scheduler.request(UpdateUrgency.IMMEDIATE) }
+        PestoInputMethod(this, bridge, ::onInputChanged)
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (attachment.onConfigurationChanged(newConfig.orientation)) {
+            cancelEarlyReattachPulse()
+            cancelPendingNoMicHide()
+            overlay?.setAttachedButtonVisible(false)
+        }
         scheduler.request(UpdateUrgency.IMMEDIATE)
     }
 
     // Events from our own windows only trigger an update that changes nothing,
     // so they are not filtered: filtering our package would also hide the test screen.
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            onViewClicked(event)
+            return
+        }
         val urgency = UpdateScheduler.classifyEvent(
             eventType = event.eventType,
-            keyboardVisible = lastKeyboardVisible,
+            keyboardVisible = attachment.keyboardVisible,
             hasActiveEditor = bridge.editorInfo != null,
         ) ?: return
         scheduler.request(urgency)
     }
 
     override fun onInterrupt() = Unit
+
+    private fun onViewClicked(event: AccessibilityEvent) {
+        val overlay = overlay ?: return
+        val source = try {
+            event.source
+        } catch (_: Throwable) {
+            null
+        }
+        val isFocusedEditable = try {
+            source != null && source.isFocused && source.isEditable && !source.isPassword
+        } catch (_: Throwable) {
+            false
+        }
+        val winId = attachment.earlyReattachWindowForClick(
+            eventIsPassword = event.isPassword,
+            eventPackage = event.packageName?.toString(),
+            editorPackage = bridge.editorInfo?.packageName,
+            isFocusedEditableNonPassword = isFocusedEditable,
+            orientation = resources.configuration.orientation,
+            panelVisible = overlay.panelVisible,
+            supportsAttachment = overlay.supportsWindowAttachment(),
+            overlayReady = overlay.isWindowAttached,
+        ) ?: return
+        startEarlyReattachPulse(winId, reason = "same_field_click")
+    }
+
+    private fun onInputChanged(editorInfo: EditorInfo?) {
+        val overlay = overlay
+        val allowed = StartInputPolicy.isAllowedForPreShow(
+            packageName = editorInfo?.packageName,
+            inputType = editorInfo?.inputType ?: InputType.TYPE_NULL,
+            imeOptions = editorInfo?.imeOptions ?: 0,
+            hint = editorInfo?.hintText?.toString(),
+        )
+        val action = attachment.onStartInput(
+            allowed = allowed,
+            orientation = resources.configuration.orientation,
+            panelVisible = overlay?.panelVisible == true,
+            supportsAttachment = overlay?.supportsWindowAttachment() == true,
+            overlayReady = overlay?.isWindowAttached == true,
+        )
+        when (action) {
+            StartInputAction.None -> Unit
+            StartInputAction.HideAndCancel -> {
+                cancelEarlyReattachPulse()
+                cancelPendingNoMicHide()
+                overlay?.setAttachedButtonVisible(false)
+            }
+            StartInputAction.ShowImmediate -> {
+                cancelPendingNoMicHide()
+                overlay?.setAttachedButtonVisible(true)
+            }
+            is StartInputAction.StartEarlyReattach -> {
+                cancelPendingNoMicHide()
+                startEarlyReattachPulse(action.windowId, reason = "start_input")
+            }
+        }
+        if (overlay?.supportsWindowAttachment() == true) {
+            log.button("start_input action=${action.javaClass.simpleName} allowed=$allowed package=${editorInfo?.packageName} inputType=${editorInfo?.inputType} attachedWin=${attachment.attachedWindowId} kbVis=${attachment.keyboardVisible}")
+        }
+        scheduler.request(UpdateUrgency.IMMEDIATE)
+    }
+
+    private fun startEarlyReattachPulse(winId: Int, reason: String) {
+        cancelEarlyReattachPulse()
+        log.button("early_reattach_start winId=$winId reason=$reason")
+        // Gboard destroys its ViewRootImpl SurfaceControl on hide and recreates it in
+        // relayoutWindow() ~15-130ms after startInput / tap, before the slide-in animation starts.
+        // Re-attaching across that window reparents the overlay onto the new IME surface before
+        // frame 1 is composited. Stops immediately once the keyboard window appears or input changes.
+        for (delay in EARLY_REATTACH_DELAYS_MS) {
+            val runnable = Runnable {
+                val ov = this.overlay ?: return@Runnable
+                if (!attachment.lastAllowedStartInput || ov.panelVisible || !ov.isWindowAttached) return@Runnable
+                if (resources.configuration.orientation != attachment.attachedOrientation) return@Runnable
+                ov.reattachAttachedOverlay(winId, visible = true, reason = "${reason}_${delay}ms")
+            }
+            earlyAttachRunnables.add(runnable)
+            if (delay == 0L) {
+                runnable.run()
+            } else {
+                main.postDelayed(runnable, delay)
+            }
+        }
+    }
+
+    private fun cancelEarlyReattachPulse() {
+        if (earlyAttachRunnables.isEmpty()) return
+        for (r in earlyAttachRunnables) main.removeCallbacks(r)
+        earlyAttachRunnables.clear()
+    }
+
+    private fun scheduleDeferredHide(delayMs: Long) {
+        if (pendingNoMicHide != null) return
+        val runnable = Runnable {
+            pendingNoMicHide = null
+            overlay?.hideButton(hideAttached = true)
+            if (buttonShown) preload.buttonHidden()
+            buttonShown = false
+        }
+        pendingNoMicHide = runnable
+        main.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelPendingNoMicHide() {
+        val r = pendingNoMicHide ?: return
+        main.removeCallbacks(r)
+        pendingNoMicHide = null
+    }
 
     private fun update() {
         val overlay = overlay ?: return
@@ -111,7 +238,7 @@ class PestoAccessibilityService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         val keyboard = tracker.keyboardWindow(this)
         val keyboardVisible = keyboard != null
-        lastKeyboardVisible = keyboardVisible
+        attachment.onKeyboardVisibilityChanged(keyboardVisible)
         val field = tracker.focusedField()
 
         val orientation = resources.configuration.orientation
@@ -121,7 +248,15 @@ class PestoAccessibilityService : AccessibilityService() {
         val preferredViewId = keyboard?.packageName?.let(anchorCacheStore.cache::viewIdFor)
 
         var findMs = 0L
+        var liveWindowBounds: Bounds? = null
         var immediateCachedShown = false
+        val canAttach = overlay.supportsWindowAttachment() && keyboard != null && keyboard.windowId >= 0
+        val alreadyAttachedToSame = canAttach && attachment.isAlreadyAttachedToSame(
+            windowId = keyboard.windowId,
+            orientation = orientation,
+            overlayReady = overlay.isWindowAttached,
+        )
+
         val resolution = engine.resolve(
             field = field,
             keyboardVisible = keyboardVisible,
@@ -130,8 +265,12 @@ class PestoAccessibilityService : AccessibilityService() {
             cacheKey = cacheKey,
             nowMs = now,
             onImmediateCached = { cached ->
-                overlay.showButton(cached)
-                immediateCachedShown = true
+                if (alreadyAttachedToSame) {
+                    overlay.setAttachedButtonVisible(true)
+                } else if (!canAttach) {
+                    overlay.showButton(cached)
+                    immediateCachedShown = true
+                }
                 if (!buttonShown) preload.buttonShown()
                 buttonShown = true
             },
@@ -145,6 +284,7 @@ class PestoAccessibilityService : AccessibilityService() {
                     imePackage = keyboard.packageName,
                 )
                 findMs = SystemClock.uptimeMillis() - startFind
+                liveWindowBounds = match?.boundsInWindow
                 match
             },
             onCacheUpdate = { key, ime, live, viewId ->
@@ -155,26 +295,112 @@ class PestoAccessibilityService : AccessibilityService() {
         val activeAnchor = (resolution.decision as? ButtonDecision.Show)?.anchor
         snapshot = Snapshot(field, keyboardVisible, activeAnchor, keyboard?.bounds, keyboard?.packageName)
 
+        val fieldAllowed = field != null &&
+            FieldRules.hiddenReason(field, keyboardVisible = true, dictating = false) == null
+        val focusGainWinId = attachment.earlyReattachWindowForFocusGain(
+            fieldAllowed = fieldAllowed,
+            orientation = orientation,
+            panelVisible = overlay.panelVisible,
+            supportsAttachment = overlay.supportsWindowAttachment(),
+            overlayReady = overlay.isWindowAttached,
+        )
+        if (focusGainWinId != null && earlyAttachRunnables.isEmpty()) {
+            startEarlyReattachPulse(focusGainWinId, reason = "editable_focus")
+        }
+
         when (val d = resolution.decision) {
             is ButtonDecision.Show -> {
+                cancelPendingNoMicHide()
                 val a = d.anchor
+                val winBounds = liveWindowBounds ?: keyboard?.let {
+                    attachment.fallbackWindowBounds(it.windowId, orientation)
+                }
+                val attached = if (canAttach && winBounds != null) {
+                    cancelEarlyReattachPulse()
+                    val plan = attachment.planAttach(
+                        windowId = keyboard.windowId,
+                        orientation = orientation,
+                        overlayReady = overlay.isWindowAttached,
+                    )
+                    overlay.showAttachedButton(
+                        windowId = keyboard.windowId,
+                        windowBounds = winBounds,
+                        screenAnchor = a,
+                        imeBounds = keyboard.bounds,
+                        reason = plan.reason,
+                        forceReattach = plan.forceReattach,
+                    ).also { ok ->
+                        if (ok) {
+                            attachment.onAttachSucceeded(
+                                windowId = keyboard.windowId,
+                                orientation = orientation,
+                                windowBounds = winBounds,
+                                imeTop = keyboard.bounds.top,
+                            )
+                        } else {
+                            attachment.onAttachFailed()
+                        }
+                    }
+                } else {
+                    if (!overlay.supportsWindowAttachment() && overlay.isWindowAttached) {
+                        cancelEarlyReattachPulse()
+                        overlay.releaseAttachedOverlay()
+                        attachment.onAttachFailed()
+                    }
+                    false
+                }
+                if (!attached) {
+                    overlay.showButton(a)
+                }
+                val mode = if (attached) "attached" else "fallback"
                 val ime = keyboard?.bounds?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"
-                val key = "shown package=${field?.packageName} method=${overlayMethod.current()} source=${resolution.source.label} anchor=${a.left},${a.top},${a.right},${a.bottom} ime=$ime"
+                val winLog = winBounds?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "none"
+                val key = "shown mode=$mode winId=${keyboard?.windowId} package=${field?.packageName} method=${overlayMethod.current()} source=${resolution.source.label} anchor=${a.left},${a.top},${a.right},${a.bottom} winAnchor=$winLog ime=$ime"
                 logDecision(
                     key = key,
                     line = "$key cached_first=$immediateCachedShown find_ms=$findMs ime_ms=${resolution.imeOpenElapsedMs ?: 0}",
                 )
-                overlay.showButton(a)
                 if (!buttonShown) preload.buttonShown()
                 buttonShown = true
                 resolution.followUpDelayMs?.let(scheduler::scheduleFollowUp)
             }
             is ButtonDecision.Hidden -> {
-                val line = "hidden reason=${d.reason} package=${field?.packageName} keyboard=$keyboardVisible"
+                val keepAttachedForImeClose = attachment.shouldKeepVisibleOnHidden(
+                    reason = d.reason,
+                    imeTop = keyboard?.bounds?.top,
+                    fieldAllowed = fieldAllowed,
+                    orientation = orientation,
+                    panelVisible = overlay.panelVisible,
+                    overlayReady = overlay.isWindowAttached,
+                )
+                val deferHideMs = if (!keepAttachedForImeClose) {
+                    attachment.deferredHideDelayMs(
+                        reason = d.reason,
+                        keyboardVisible = keyboardVisible,
+                        fieldAllowed = fieldAllowed,
+                        orientation = orientation,
+                        panelVisible = overlay.panelVisible,
+                        overlayReady = overlay.isWindowAttached,
+                    )
+                } else {
+                    null
+                }
+                if (!keepAttachedForImeClose && deferHideMs == null) {
+                    cancelEarlyReattachPulse()
+                    cancelPendingNoMicHide()
+                } else if (keepAttachedForImeClose) {
+                    cancelPendingNoMicHide()
+                }
+                val line = "hidden reason=${d.reason} package=${field?.packageName} keyboard=$keyboardVisible attached=${overlay.isWindowAttached} keepAttached=$keepAttachedForImeClose deferMs=$deferHideMs"
                 logDecision(key = line, line = line)
-                overlay.hideButton()
-                if (buttonShown) preload.buttonHidden()
-                buttonShown = false
+                if (deferHideMs != null) {
+                    overlay.hideButton(hideAttached = false)
+                    scheduleDeferredHide(deferHideMs)
+                } else {
+                    overlay.hideButton(hideAttached = !keepAttachedForImeClose)
+                    if (buttonShown) preload.buttonHidden()
+                    buttonShown = false
+                }
             }
         }
     }
@@ -189,6 +415,8 @@ class PestoAccessibilityService : AccessibilityService() {
         val s = snapshot ?: return
         val anchor = s.micAnchor ?: return
         if (s.field != null && FieldRules.isPassword(s.field)) return // C7, checked again at the start
+        cancelEarlyReattachPulse()
+        cancelPendingNoMicHide()
         if (controller.get().start(Trigger.BUTTON, s.field)) overlay?.showPanel(anchor)
     }
 
@@ -206,15 +434,24 @@ class PestoAccessibilityService : AccessibilityService() {
     }
 
     private fun teardown() {
+        cancelEarlyReattachPulse()
+        cancelPendingNoMicHide()
         // Without the service there is no panel: never keep the microphone open unseen.
         if (overlay?.panelVisible == true) controller.get().cancel()
         if (buttonShown) preload.buttonHidden()
         buttonShown = false
-        lastKeyboardVisible = false
+        attachment.reset()
         anchorEngine?.reset()
         bridge.service = null
         overlay?.destroy()
         overlay = null
         scheduler.cancel()
+    }
+
+    companion object {
+        private val EARLY_REATTACH_DELAYS_MS = longArrayOf(
+            0L, 12L, 24L, 36L, 48L, 60L, 72L, 84L, 96L,
+            108L, 120L, 132L, 144L, 156L, 168L, 180L, 196L, 212L, 230L,
+        )
     }
 }
