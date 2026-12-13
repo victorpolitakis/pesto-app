@@ -11,6 +11,17 @@ import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** The periods the Assistant's local stat replies ask for. */
+enum class StatsPeriod { TODAY, WEEK, ALL }
+
+/** Period-filtered snapshot for local Assistant stat replies. */
+data class PeriodSnapshot(
+    val dictations: Int = 0,
+    val words: Int = 0,
+    val minutesSaved: Double = 0.0,
+    val wpm: Double? = null,
+)
+
 /**
  * The stats of Home and Analytics (C10, Δ8): SQL over the dictations table
  * only, so they never drift from the History, and a deleted dictation leaves
@@ -55,6 +66,25 @@ class StatsRepository(
     fun byEndReason(): Flow<List<KeyCount>> = dao.byEndReason()
 
     fun byInsertMethod(): Flow<List<KeyCount>> = dao.byInsertMethod()
+
+    fun sinceEpochMillis(period: StatsPeriod): Long = when (period) {
+        StatsPeriod.TODAY -> startOf(today())
+        StatsPeriod.WEEK -> startOf(today().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)))
+        StatsPeriod.ALL -> 0L
+    }
+
+    suspend fun snapshot(period: StatsPeriod): PeriodSnapshot {
+        val row = dao.totalsSince(sinceEpochMillis(period))
+        return PeriodSnapshot(
+            dictations = row.dictations,
+            words = row.words,
+            minutesSaved = row.minutesSaved,
+            wpm = if (row.audioSeconds > 0) row.wordsWithAudio / (row.audioSeconds / 60.0) else null,
+        )
+    }
+
+    suspend fun topApps(period: StatsPeriod, limit: Int = 3): List<AppUsage> =
+        dao.topAppsSince(sinceEpochMillis(period), limit)
 
     private fun today(): LocalDate = Instant.ofEpochMilli(clock.now()).atZone(zone()).toLocalDate()
 

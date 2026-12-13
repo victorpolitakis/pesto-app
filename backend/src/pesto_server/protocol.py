@@ -6,7 +6,14 @@ describes the flow and gives JSON examples.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 SAMPLE_RATE = 16000
 BYTES_PER_SECOND = SAMPLE_RATE * 2  # pcm_s16le, mono
@@ -129,3 +136,221 @@ class Error(BaseModel):
 
 
 ServerMessage = Ready | Partial | Final | Error
+
+
+# --- POST /v1/assistant (X3) ---
+
+AssistantLocale = Literal["el", "en"]
+ProfileId = Literal["raw", "note", "chatter", "mail", "professional"]
+Destination = Literal[
+    "HOME",
+    "PROFILES",
+    "DICTIONARY",
+    "HISTORY",
+    "SEARCH",
+    "ANALYTICS",
+    "APPS",
+    "SETTINGS",
+    "SETTINGS_LANGUAGES",
+    "SETTINGS_PROFILE",
+    "SETTINGS_OFFLINE",
+    "SETTINGS_PERMISSIONS",
+    "SETTINGS_OVERLAY",
+    "SETTINGS_XIAOMI",
+    "SETTINGS_BACKEND",
+    "SETTINGS_PRIVACY",
+    "SETTINGS_ABOUT",
+    "PROFILE_DETAIL",
+]
+ToolName = Literal[
+    "stat",
+    "get_profiles",
+    "search_history",
+    "recent_history",
+    "search_dictionary",
+]
+StatMetric = Literal[
+    "minutes_saved",
+    "words",
+    "dictations",
+    "wpm",
+    "top_app",
+    "dictionary",
+]
+TimePeriod = Literal["today", "week", "all"]
+
+_FTS_OPERATORS = frozenset({"and", "or", "not", "near"})
+
+
+def validate_keyword(raw: str) -> str:
+    """Single safe token for FTS/dictionary lookup (2..30 alnum or internal '-')."""
+    if not isinstance(raw, str):
+        raise ValueError("keyword must be a string")
+    kw = raw.strip()
+    if len(kw) < 2 or len(kw) > 30:
+        raise ValueError("keyword must be 2..30 characters")
+    if kw.lower() in _FTS_OPERATORS:
+        raise ValueError("FTS boolean operators are not allowed as keywords")
+    if not kw[0].isalnum() or not kw[-1].isalnum() or "--" in kw:
+        raise ValueError("invalid keyword boundaries")
+    if not all(c.isalnum() or c == "-" for c in kw):
+        raise ValueError("keyword may contain only letters, digits, and '-'")
+    return kw
+
+
+class NavigationTarget(_ClientMessage):
+    destination: Destination
+    profile_id: ProfileId | None = None
+
+    @model_validator(mode="after")
+    def _check_profile_id(self) -> NavigationTarget:
+        if self.destination == "PROFILE_DETAIL" and self.profile_id is None:
+            raise ValueError("profile_id is required for PROFILE_DETAIL")
+        if self.destination != "PROFILE_DETAIL" and self.profile_id is not None:
+            raise ValueError("profile_id is only allowed for PROFILE_DETAIL")
+        return self
+
+
+class ToolCall(_ClientMessage):
+    tool: ToolName
+    keywords: list[str] | None = Field(default=None, min_length=1, max_length=3)
+    metric: StatMetric | None = None
+    period: TimePeriod | None = None
+    limit: int | None = Field(default=None, ge=1, le=3)
+
+    @field_validator("keywords")
+    @classmethod
+    def _validate_keywords(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        return [validate_keyword(k) for k in v]
+
+    @model_validator(mode="after")
+    def _check_tool_fields(self) -> ToolCall:
+        if self.tool == "stat":
+            if self.metric is None:
+                raise ValueError("metric is required for stat")
+            if self.period is None:
+                self.period = "all"
+            if self.keywords is not None or self.limit is not None:
+                raise ValueError("stat does not accept keywords or limit")
+        elif self.tool == "get_profiles":
+            if any(
+                x is not None
+                for x in (self.keywords, self.metric, self.period, self.limit)
+            ):
+                raise ValueError("get_profiles takes no arguments")
+        elif self.tool == "search_history":
+            if not self.keywords:
+                raise ValueError("keywords are required for search_history")
+            if self.period is None:
+                self.period = "all"
+            if self.metric is not None or self.limit is not None:
+                raise ValueError("search_history does not accept metric or limit")
+        elif self.tool == "search_dictionary":
+            if not self.keywords:
+                raise ValueError("keywords are required for search_dictionary")
+            if any(x is not None for x in (self.metric, self.period, self.limit)):
+                raise ValueError("search_dictionary accepts only keywords")
+        elif self.tool == "recent_history":
+            if self.limit is None:
+                self.limit = 3
+            if any(x is not None for x in (self.keywords, self.metric, self.period)):
+                raise ValueError("recent_history accepts only limit")
+        return self
+
+
+class PreviousPlanState(_ClientMessage):
+    tool: ToolName
+    keywords: list[str] = Field(default_factory=list, max_length=3)
+    metric: StatMetric | None = None
+    period: TimePeriod | None = None
+
+    @field_validator("keywords", mode="before")
+    @classmethod
+    def _default_keywords(cls, v: object) -> object:
+        return [] if v is None else v
+
+    @field_validator("keywords")
+    @classmethod
+    def _validate_prev_keywords(cls, v: list[str]) -> list[str]:
+        return [validate_keyword(k) for k in v]
+
+
+class HistoryEntrySummary(_ClientMessage):
+    created_at: str = Field(max_length=40)
+    app: str = Field(max_length=80)
+    profile: str = Field(max_length=32)
+    words: int = Field(default=0, ge=0)
+    snippet: str = Field(max_length=160)
+
+
+class DictionarySummary(_ClientMessage):
+    total: int = Field(default=0, ge=0)
+    remaining_chars: int = Field(default=0)
+    terms: list[str] = Field(default_factory=list, max_length=5)
+
+    @field_validator("terms")
+    @classmethod
+    def _bound_terms(cls, terms: list[str]) -> list[str]:
+        if any(len(t) > 100 for t in terms):
+            raise ValueError("dictionary term exceeds 100 characters")
+        return terms
+
+
+class ToolResults(_ClientMessage):
+    history_matches: list[HistoryEntrySummary] | None = Field(
+        default=None, max_length=3
+    )
+    recent_history: list[HistoryEntrySummary] | None = Field(default=None, max_length=3)
+    dictionary: DictionarySummary | None = None
+
+    @model_validator(mode="after")
+    def _check_combined_snippets(self) -> ToolResults:
+        total = len(self.history_matches or []) + len(self.recent_history or [])
+        if total > 3:
+            raise ValueError("combined history snippets may not exceed 3")
+        return self
+
+
+class AssistantPlanRequest(_ClientMessage):
+    type: Literal["plan"]
+    locale: AssistantLocale = "el"
+    query: str = Field(min_length=1, max_length=1000)
+    previous_queries: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(
+        default_factory=list, max_length=2
+    )
+    previous: PreviousPlanState | None = None
+
+
+class AssistantAnswerRequest(_ClientMessage):
+    type: Literal["answer"]
+    plan_id: str = Field(min_length=16, max_length=64)
+    locale: AssistantLocale = "el"
+    query: str = Field(min_length=1, max_length=1000)
+    tool_results: ToolResults
+
+
+AssistantRequest = Annotated[
+    AssistantPlanRequest | AssistantAnswerRequest, Field(discriminator="type")
+]
+assistant_request = TypeAdapter(AssistantRequest)
+
+
+class AssistantReply(BaseModel):
+    type: Literal["reply"] = "reply"
+    reply: str = Field(max_length=300)
+    navigate: NavigationTarget | None = None
+    relevant: list[Annotated[int, Field(ge=0, le=2)]] = Field(
+        default_factory=list, max_length=3
+    )
+    fallback_reason: str | None = None
+
+
+class AssistantToolCalls(BaseModel):
+    type: Literal["tool_calls"] = "tool_calls"
+    plan_id: str | None = None
+    tools: list[ToolCall] = Field(min_length=1, max_length=3)
+
+
+AssistantResponse = AssistantReply | AssistantToolCalls

@@ -3,6 +3,7 @@ package com.victorpolitakis.pesto.protocol
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 /*
  * Messages between the phone and the backend. Kotlin copy of
@@ -94,6 +95,173 @@ data class PairRequest(val code: String, @SerialName("device_name") val deviceNa
 data class PairResponse(val token: String) {
     override fun toString() = "PairResponse(token=…)"
 }
+
+// --- POST /v1/assistant (X3) ---
+
+@Serializable
+enum class AssistantDestination {
+    HOME,
+    PROFILES,
+    DICTIONARY,
+    HISTORY,
+    SEARCH,
+    ANALYTICS,
+    APPS,
+    SETTINGS,
+    SETTINGS_LANGUAGES,
+    SETTINGS_PROFILE,
+    SETTINGS_OFFLINE,
+    SETTINGS_PERMISSIONS,
+    SETTINGS_OVERLAY,
+    SETTINGS_XIAOMI,
+    SETTINGS_BACKEND,
+    SETTINGS_PRIVACY,
+    SETTINGS_ABOUT,
+    PROFILE_DETAIL,
+}
+
+@Serializable
+enum class AssistantToolName {
+    @SerialName("stat") STAT,
+    @SerialName("get_profiles") GET_PROFILES,
+    @SerialName("search_history") SEARCH_HISTORY,
+    @SerialName("recent_history") RECENT_HISTORY,
+    @SerialName("search_dictionary") SEARCH_DICTIONARY,
+}
+
+@Serializable
+enum class AssistantStatMetric {
+    @SerialName("minutes_saved") MINUTES_SAVED,
+    @SerialName("words") WORDS,
+    @SerialName("dictations") DICTATIONS,
+    @SerialName("wpm") WPM,
+    @SerialName("top_app") TOP_APP,
+    @SerialName("dictionary") DICTIONARY,
+}
+
+@Serializable
+enum class AssistantTimePeriod {
+    @SerialName("today") TODAY,
+    @SerialName("week") WEEK,
+    @SerialName("all") ALL,
+}
+
+private val FTS_OPERATORS = setOf("and", "or", "not", "near")
+
+/** Mirrors `validate_keyword` in `protocol.py` (2..30 Unicode code points, alnum or internal `-`). */
+fun isValidAssistantKeyword(raw: String): Boolean {
+    val kw = raw.trim()
+    val cpCount = kw.codePointCount(0, kw.length)
+    if (cpCount !in 2..30) return false
+    if (kw.lowercase(Locale.ROOT) in FTS_OPERATORS) return false
+    if ("--" in kw) return false
+    if (!Character.isLetterOrDigit(kw.codePointAt(0)) || !Character.isLetterOrDigit(kw.codePointBefore(kw.length))) {
+        return false
+    }
+    var i = 0
+    while (i < kw.length) {
+        val cp = kw.codePointAt(i)
+        if (!Character.isLetterOrDigit(cp) && cp != '-'.code) return false
+        i += Character.charCount(cp)
+    }
+    return true
+}
+
+/** Trims, drops invalid FTS tokens, deduplicates in order, and caps at 3 keywords. */
+fun cleanAssistantKeywords(raw: List<String>?): List<String> =
+    raw.orEmpty().map { it.trim() }.filter(::isValidAssistantKeyword).distinct().take(3)
+
+@Serializable
+data class NavigationTarget(
+    val destination: AssistantDestination,
+    @SerialName("profile_id") val profileId: String? = null,
+)
+
+@Serializable
+data class ToolCall(
+    val tool: AssistantToolName,
+    val keywords: List<String>? = null,
+    val metric: AssistantStatMetric? = null,
+    val period: AssistantTimePeriod? = null,
+    val limit: Int? = null,
+)
+
+@Serializable
+data class PreviousPlanState(
+    val tool: AssistantToolName,
+    val keywords: List<String> = emptyList(),
+    val metric: AssistantStatMetric? = null,
+    val period: AssistantTimePeriod? = null,
+)
+
+@Serializable
+data class HistoryEntrySummary(
+    @SerialName("created_at") val createdAt: String,
+    val app: String,
+    val profile: String,
+    val words: Int = 0,
+    val snippet: String,
+)
+
+@Serializable
+data class DictionarySummary(
+    val total: Int = 0,
+    @SerialName("remaining_chars") val remainingChars: Int = 0,
+    val terms: List<String> = emptyList(),
+)
+
+@Serializable
+data class ToolResults(
+    @SerialName("history_matches") val historyMatches: List<HistoryEntrySummary>? = null,
+    @SerialName("recent_history") val recentHistory: List<HistoryEntrySummary>? = null,
+    val dictionary: DictionarySummary? = null,
+)
+
+@Serializable
+sealed interface AssistantRequest
+
+@Serializable
+@SerialName("plan")
+data class AssistantPlanRequest(
+    val locale: String = "el",
+    val query: String,
+    @SerialName("previous_queries") val previousQueries: List<String> = emptyList(),
+    val previous: PreviousPlanState? = null,
+) : AssistantRequest
+
+@Serializable
+@SerialName("answer")
+data class AssistantAnswerRequest(
+    @SerialName("plan_id") val planId: String,
+    val locale: String = "el",
+    val query: String,
+    @SerialName("tool_results") val toolResults: ToolResults,
+) : AssistantRequest
+
+@Serializable
+sealed interface AssistantResponse
+
+@Serializable
+@SerialName("reply")
+data class AssistantReply(
+    val reply: String,
+    val navigate: NavigationTarget? = null,
+    val relevant: List<Int> = emptyList(),
+    @SerialName("fallback_reason") val fallbackReason: String? = null,
+) : AssistantResponse
+
+@Serializable
+@SerialName("tool_calls")
+data class AssistantToolCalls(
+    @SerialName("plan_id") val planId: String? = null,
+    val tools: List<ToolCall>,
+) : AssistantResponse
+
+fun encodeAssistant(request: AssistantRequest): String =
+    protocolJson.encodeToString(AssistantRequest.serializer(), request)
+
+fun decodeAssistant(text: String): AssistantResponse =
+    protocolJson.decodeFromString(AssistantResponse.serializer(), text)
 
 fun encode(message: ClientMessage): String = protocolJson.encodeToString(ClientMessage.serializer(), message)
 
