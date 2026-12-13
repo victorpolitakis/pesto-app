@@ -145,7 +145,7 @@ fun AssistantScreen(
             }
             ComposerBar(
                 input = input,
-                enabled = state.paired && !state.busy && state.cooldownSeconds == 0,
+                enabled = !state.loading && state.paired && !state.busy && state.cooldownSeconds == 0,
                 onInputChange = onInputChange,
                 onSend = { if (input.isNotBlank()) onSend(input) },
             )

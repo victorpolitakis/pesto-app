@@ -41,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -536,13 +537,48 @@ class AssistantViewModelTest {
             }
         }
         val collector = CoroutineScope(Dispatchers.Unconfined)
+        val seen = java.util.Collections.synchronizedList(mutableListOf<AssistantState>())
+        try {
+            vm.state.first { !it.loading }
+            val watch = collector.launch { vm.state.collect { seen += it } }
+            vm.send("Τι υπαγόρευσα;", "el")
+            val done = vm.state.first { it.messages.size == 2 && !it.busy }
+            watch.cancel()
+            assertEquals(3, requests.size)
+            assertEquals(AssistantErrorKind.RATE_LIMITED, done.messages[1].errorKind)
+            assertEquals(1, done.messages[1].retryAfterS)
+            assertTrue("expected cooldownSeconds=1 in $seen", seen.any { it.cooldownSeconds == 1 })
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `multiple search_dictionary calls merge matches and missing plan_id on retrieval tool shows error`() = runBlocking {
+        dictionary.add("Πολιτάκης")
+        dictionary.add("Soniox")
+        val merged = tools.execute(
+            listOf(
+                ToolCall(AssistantToolName.SEARCH_DICTIONARY, keywords = listOf("Πολιτάκης")),
+                ToolCall(AssistantToolName.SEARCH_DICTIONARY, keywords = listOf("Soniox")),
+            ),
+        )
+        assertEquals(setOf("Πολιτάκης", "Soniox"), merged.results.dictionary!!.terms.toSet())
+
+        val (vm, _) = makeVm { req, _, _ ->
+            jsonResp(
+                req,
+                200,
+                """{"type":"tool_calls","plan_id":null,"tools":[{"tool":"recent_history","limit":1}]}""",
+            )
+        }
+        val collector = CoroutineScope(Dispatchers.Unconfined)
         try {
             vm.state.first { !it.loading }
             vm.send("Τι υπαγόρευσα;", "el")
             val done = vm.state.first { it.messages.size == 2 && !it.busy }
-            assertEquals(3, requests.size)
-            assertEquals(AssistantErrorKind.RATE_LIMITED, done.messages[1].errorKind)
-            assertEquals(1, done.cooldownSeconds)
+            assertTrue(done.messages[1].isError)
+            assertEquals(AssistantErrorKind.NETWORK, done.messages[1].errorKind)
         } finally {
             collector.cancel()
         }

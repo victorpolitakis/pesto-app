@@ -150,4 +150,34 @@ class AssistantApiTest {
             badJsonClient.send(AssistantPlanRequest(locale = "en", query = "Hi")),
         )
     }
+
+    @Test
+    fun `oversized response body and 3xx redirects are rejected`() = runTest {
+        val log = FakeLog()
+        val hugeBody = """{"type":"reply","reply":"${"a".repeat(70_000)}"}"""
+        val hugeClient = api(log = log) { req -> jsonResponse(req, 200, hugeBody) }
+        assertEquals(
+            AssistantResult.Failed("response_too_large"),
+            hugeClient.send(AssistantPlanRequest(locale = "en", query = "Hi")),
+        )
+        assertTrue(log.lines.any { "response_too_large" in it })
+
+        var calls = 0
+        val redirectClient = api { req ->
+            calls++
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(302)
+                .message("Found")
+                .header("Location", "http://evil.example/steal")
+                .body("".toResponseBody("text/plain".toMediaType()))
+                .build()
+        }
+        assertEquals(
+            AssistantResult.Failed("http:302"),
+            redirectClient.send(AssistantPlanRequest(locale = "en", query = "Hi")),
+        )
+        assertEquals(1, calls)
+    }
 }

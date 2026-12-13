@@ -73,13 +73,14 @@ class AssistantViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AssistantState())
 
     fun send(rawQuery: String, languageCode: String) {
-        val query = rawQuery.trim().take(MAX_QUERY_CHARS)
-        if (query.isEmpty() || busy.value || cooldown.value > 0 || !state.value.paired) return
+        val query = AssistantTools.sanitizeSnippet(rawQuery.trim(), MAX_QUERY_CHARS)
+        val current = state.value
+        if (query.isEmpty() || busy.value || cooldown.value > 0 || current.loading || !current.paired) return
         val locale = if (languageCode.startsWith("el", ignoreCase = true)) "el" else "en"
         val previousQueries = messages.value
             .filter { it.isUser && !it.blockedByGuard && it.text.isNotBlank() }
             .takeLast(MAX_PREVIOUS_QUERIES)
-            .map { it.text.take(MAX_PREVIOUS_QUERY_CHARS) }
+            .map { AssistantTools.sanitizeSnippet(it.text, MAX_PREVIOUS_QUERY_CHARS) }
         val previousState = lastPlanState
         val userMessageId = nextId++
         append(ChatMessage(id = userMessageId, isUser = true, text = query))
@@ -149,10 +150,14 @@ class AssistantViewModel @Inject constructor(
                         metric = firstTool.metric,
                         period = firstTool.period,
                     )
-                    if (res.planId == null || firstTool.tool in LOCAL_TOOLS) {
+                    if (firstTool.tool in LOCAL_TOOLS) {
                         val localReply = tools.formatLocalReply(firstTool, locale)
                         append(ChatMessage(id = nextId++, isUser = false, text = localReply))
                         return state
+                    }
+                    if (res.planId.isNullOrBlank()) {
+                        appendError(AssistantErrorKind.NETWORK)
+                        return null
                     }
                     return answerWithTools(
                         state = state,

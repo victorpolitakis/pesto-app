@@ -89,8 +89,8 @@ class AssistantTools(
                 if (seenIds.size >= MAX_TOTAL_SNIPPETS) break
                 if (!seenIds.add(hit.item.id)) continue
                 val detail = history.get(hit.item.id)
-                val appLabel = apps.of(hit.item.packageName).name.take(MAX_APP_CHARS)
-                val profileId = (detail?.profile ?: ProfilesCatalog.RAW).take(MAX_ID_CHARS)
+                val appLabel = sanitizeSnippet(apps.of(hit.item.packageName).name, MAX_APP_CHARS)
+                val profileId = sanitizeSnippet(detail?.profile ?: ProfilesCatalog.RAW, MAX_ID_CHARS)
                 summaries += HistoryEntrySummary(
                     createdAt = formatTime(hit.item.createdAt),
                     app = appLabel,
@@ -122,18 +122,21 @@ class AssistantTools(
             recentHistory = recentHistory.orEmpty() + summaries
         }
 
-        for (call in bounded.filter { it.tool == AssistantToolName.SEARCH_DICTIONARY }) {
+        val dictCalls = bounded.filter { it.tool == AssistantToolName.SEARCH_DICTIONARY }
+        if (dictCalls.isNotEmpty()) {
             val allTerms = dictionary.terms.first().map { it.term }
-            val normalizedKws = cleanAssistantKeywords(call.keywords)
+            val normalizedKws = dictCalls
+                .flatMap { cleanAssistantKeywords(it.keywords) }
                 .map { SearchText.normalize(it) }
                 .filter { it.isNotEmpty() }
+                .distinct()
             val matched = if (normalizedKws.isEmpty()) {
                 emptyList()
             } else {
                 allTerms.filter { term ->
                     val norm = SearchText.normalize(term)
                     normalizedKws.any { kw -> kw in norm }
-                }.take(MAX_DICTIONARY_MATCHES).map { it.take(MAX_TERM_CHARS) }
+                }.take(MAX_DICTIONARY_MATCHES).map { sanitizeSnippet(it, MAX_TERM_CHARS) }
             }
             dictionarySummary = DictionarySummary(
                 total = allTerms.size,
@@ -182,8 +185,8 @@ class AssistantTools(
         val rawSnippet = SearchText.snippet(detail?.text.orEmpty(), "", length = 150).text
         return HistoryEntrySummary(
             createdAt = formatTime(createdAt),
-            app = apps.of(packageName).name.take(MAX_APP_CHARS),
-            profile = (detail?.profile ?: ProfilesCatalog.RAW).take(MAX_ID_CHARS),
+            app = sanitizeSnippet(apps.of(packageName).name, MAX_APP_CHARS),
+            profile = sanitizeSnippet(detail?.profile ?: ProfilesCatalog.RAW, MAX_ID_CHARS),
             words = words.coerceAtLeast(0),
             snippet = sanitizeSnippet(rawSnippet),
         )

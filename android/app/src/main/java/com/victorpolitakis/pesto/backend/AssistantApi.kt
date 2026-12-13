@@ -6,7 +6,10 @@ import com.victorpolitakis.pesto.protocol.AssistantResponse
 import com.victorpolitakis.pesto.protocol.decodeAssistant
 import com.victorpolitakis.pesto.protocol.encodeAssistant
 import com.victorpolitakis.pesto.util.PestoLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -17,6 +20,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import okio.Buffer
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -51,6 +56,8 @@ class AssistantApi @Inject constructor(
     private val log: PestoLog,
 ) {
     private val http = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(25, TimeUnit.SECONDS)
         .build()
@@ -64,11 +71,18 @@ class AssistantApi @Inject constructor(
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
+        val call = http.newCall(httpRequest)
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
         try {
-            http.newCall(httpRequest).execute().use { response ->
+            call.execute().use { response ->
                 when (response.code) {
                     200 -> {
-                        val raw = response.body.string()
+                        val raw = readBoundedBody(response.body) ?: run {
+                            log.event("assistant failed response_too_large")
+                            return@use AssistantResult.Failed("response_too_large")
+                        }
                         AssistantResult.Ok(decodeAssistant(raw))
                     }
                     403 -> {
@@ -81,7 +95,7 @@ class AssistantApi @Inject constructor(
                         AssistantResult.Conflict
                     }
                     429, 503 -> {
-                        val raw = response.body.string()
+                        val raw = readBoundedBody(response.body).orEmpty()
                         val defaultWait = if (response.code == 429) 10 else 3
                         val retryAfter = parseRetryAfter(response.header("Retry-After"), raw, defaultWait)
                         log.event("assistant rate_limited http:${response.code} retry_after_s=$retryAfter")
@@ -94,12 +108,29 @@ class AssistantApi @Inject constructor(
                 }
             }
         } catch (e: IOException) {
+            if (!coroutineContext.isActive) throw CancellationException("assistant call cancelled", e)
             log.event("assistant failed ${e.javaClass.simpleName}")
             AssistantResult.Failed(e.javaClass.simpleName)
         } catch (e: SerializationException) {
             log.event("assistant failed bad_response")
             AssistantResult.Failed("bad_response")
+        } finally {
+            cancelHandle?.dispose()
         }
+    }
+
+    private fun readBoundedBody(body: ResponseBody): String? {
+        val source = body.source()
+        val buffer = Buffer()
+        val limit = MAX_RESPONSE_BYTES
+        var total = 0L
+        while (total <= limit) {
+            val read = source.read(buffer, (limit - total + 1).coerceAtMost(8_192L))
+            if (read == -1L) break
+            total += read
+        }
+        if (total > limit) return null
+        return buffer.readUtf8()
     }
 
     private fun parseRetryAfter(headerValue: String?, rawBody: String, fallback: Int): Int {
@@ -111,6 +142,7 @@ class AssistantApi @Inject constructor(
     }
 
     private companion object {
+        const val MAX_RESPONSE_BYTES = 64 * 1024L
         val JSON = "application/json".toMediaType()
     }
 }
