@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="el">
+    <string name="notif_dismiss_service_label">Ειδοποίηση προσβασιμότητας Pesto</string>
+    <string name="notif_dismiss_title">Απόκρυψη ειδοποίησης προσβασιμότητας</string>
+    <string name="notif_dismiss_on">Ενεργό (προαιρετικό)</string>
+    <string name="notif_dismiss_off">Κλειστό από προεπιλογή (προαιρετικό)</string>
+    <string name="notif_dismiss_explained">Κρύβει μόνο την ειδοποίηση συστήματος ότι το Pesto έχει πρόσβαση προσβασιμότητας. Η ενεργοποίηση δίνει πρόσβαση ειδοποιήσεων Android· το Pesto δεν καταγράφει, δεν αποθηκεύει και δεν στέλνει άλλες ειδοποιήσεις.</string>
+</resources>
