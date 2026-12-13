@@ -47,7 +47,9 @@ import com.victorpolitakis.pesto.ui.profiles.ProfileDetailRoute
 import com.victorpolitakis.pesto.ui.profiles.ProfilesRoute
 import com.victorpolitakis.pesto.ui.search.SearchRoute
 import com.victorpolitakis.pesto.ui.settings.SettingsRoute
+import com.victorpolitakis.pesto.ui.xiaomi.XiaomiSetupRoute
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -76,9 +78,12 @@ fun PestoNavHost(
     openSettings: Flow<SettingsSection>,
     onRequest: (Requirement) -> Unit,
     modifier: Modifier = Modifier,
+    openXiaomiSetup: Flow<Unit> = emptyFlow(),
+    onXiaomiSetupActiveChanged: (Boolean) -> Unit = {},
+    onXiaomiSetupFinished: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
     destinations: NavGraphBuilder.(NavHostController, UndoSnackbar) -> Unit = { nav, undo ->
-        pestoDestinations(nav, undo, onRequest)
+        pestoDestinations(nav, undo, onRequest, onXiaomiSetupActiveChanged, onXiaomiSetupFinished)
     },
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -99,7 +104,15 @@ fun PestoNavHost(
             navController.navigate(Routes.Settings(section.name)) { launchSingleTop = true }
         }
     }
+    LaunchedEffect(openXiaomiSetup, navController) {
+        navController.currentBackStackEntryFlow.first()
+        openXiaomiSetup.collect {
+            navController.navigate(Routes.XiaomiSetup(fromSettings = false)) { launchSingleTop = true }
+        }
+    }
     val entry by navController.currentBackStackEntryAsState()
+    val xiaomiSetupActive = entry?.destination?.hasRoute<Routes.XiaomiSetup>() == true
+    LaunchedEffect(xiaomiSetupActive) { onXiaomiSetupActiveChanged(xiaomiSetupActive) }
     val current = Tab.entries.firstOrNull { tab ->
         entry?.destination?.hierarchy?.any { it.hasRoute(tab.route::class) } == true
     }
@@ -115,7 +128,13 @@ fun PestoNavHost(
 }
 
 /** The real screens, each with its own state. */
-fun NavGraphBuilder.pestoDestinations(nav: NavHostController, undo: UndoSnackbar, onRequest: (Requirement) -> Unit) {
+fun NavGraphBuilder.pestoDestinations(
+    nav: NavHostController,
+    undo: UndoSnackbar,
+    onRequest: (Requirement) -> Unit,
+    onXiaomiSetupActiveChanged: (Boolean) -> Unit = {},
+    onXiaomiSetupFinished: () -> Unit = {},
+) {
     composable<Routes.Home> {
         HomeRoute(
             onOpenSettings = { nav.navigate(Routes.Settings()) },
@@ -143,7 +162,27 @@ fun NavGraphBuilder.pestoDestinations(nav: NavHostController, undo: UndoSnackbar
     }
     composable<Routes.History> { HistoryRoute(onOpenDictation = { id -> nav.navigate(Routes.HistoryDetail(id)) }) }
     composable<Routes.Settings> { entry ->
-        SettingsRoute(section = entry.toRoute<Routes.Settings>().section, onBack = { nav.popBackStack() }, onRequest = onRequest)
+        SettingsRoute(
+            section = entry.toRoute<Routes.Settings>().section,
+            onBack = { nav.popBackStack() },
+            onRequest = { req ->
+                if (req == Requirement.XIAOMI) {
+                    nav.navigate(Routes.XiaomiSetup(fromSettings = true)) { launchSingleTop = true }
+                } else {
+                    onRequest(req)
+                }
+            },
+        )
+    }
+    composable<Routes.XiaomiSetup> { entry ->
+        val fromSettings = entry.toRoute<Routes.XiaomiSetup>().fromSettings
+        XiaomiSetupRoute(
+            onFinished = {
+                onXiaomiSetupActiveChanged(false)
+                nav.popBackStack()
+                if (!fromSettings) onXiaomiSetupFinished()
+            },
+        )
     }
     composable<Routes.Search> {
         SearchRoute(onBack = { nav.popBackStack() }, onOpenDictation = { id -> nav.navigate(Routes.HistoryDetail(id)) })

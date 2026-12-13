@@ -24,8 +24,7 @@
     <string name="req_microphone">Μικρόφωνο</string>
     <string name="req_accessibility">Accessibility service του Pesto</string>
     <string name="req_battery">Εξαίρεση από τη βελτιστοποίηση μπαταρίας</string>
-    <string name="req_xiaomi">Xiaomi: Autostart, μπαταρία «No restrictions», κλείδωμα στα πρόσφατα (ζητείται μία φορά)</string>
-    <string name="toast_xiaomi">Ενεργοποίησε το Autostart και βάλε την μπαταρία σε «No restrictions». Μετά κλείδωσε το Pesto στα πρόσφατα</string>
+    <string name="req_xiaomi">Xiaomi: κράτα το Pesto ενεργό (μνήμη στο κλείδωμα, Autostart, μπαταρία, πρόσφατα)</string>
     <string name="req_overlay">Εμφάνιση πάνω από άλλες εφαρμογές (experimental μέθοδος 2)</string>
     <string name="req_pairing">Σύνδεση της συσκευής με τον backend (κωδικός pairing)</string>
     <string name="toast_enable_accessibility">Ενεργοποίησε το Pesto στις Downloaded apps</string>
@@ -240,8 +239,36 @@
     <!-- Δ12: what method 2 costs. -->
     <string name="settings_overlay_application_explained">Θέλει μία άδεια παραπάνω, και το Android δείχνει μόνιμη ειδοποίηση («Το Pesto εμφανίζεται πάνω από άλλες εφαρμογές») όσο είναι επιλεγμένη.</string>
     <string name="settings_xiaomi">Xiaomi</string>
-    <string name="settings_xiaomi_explained">Ενεργοποίησε το Autostart, βάλε την μπαταρία σε «No restrictions» και κλείδωσε το Pesto στα πρόσφατα, αλλιώς το HyperOS σταματά το accessibility service.</string>
-    <string name="settings_xiaomi_open">Ρυθμίσεις Xiaomi</string>
+    <string name="settings_xiaomi_explained">Τρεις ρυθμίσεις του HyperOS κρατούν ενεργό το accessibility του Pesto: εκκαθάριση μνήμης στο κλείδωμα, Autostart με μπαταρία χωρίς περιορισμούς και κλείδωμα στα πρόσφατα.</string>
+    <string name="settings_xiaomi_open">Βήματα Xiaomi</string>
+
+    <!-- HyperOS / Xiaomi keep-alive onboarding steps. -->
+    <string name="xiaomi_setup_title">Κράτα το Pesto ενεργό</string>
+    <string name="xiaomi_setup_step_counter">Βήμα %1$d από %2$d</string>
+    <string name="cd_xiaomi_progress">Βήμα %1$d από %2$d</string>
+    <string name="xiaomi_setup_self_confirm_note">Το Pesto δεν μπορεί να ελέγξει αυτή τη ρύθμιση — επιβεβαίωσε μόλις την αλλάξεις.</string>
+    <string name="xiaomi_setup_done_next">Έγινε — Επόμενο</string>
+    <string name="xiaomi_setup_done_finish">Έγινε — Τέλος</string>
+    <string name="xiaomi_setup_skip">Παράλειψη</string>
+    <string name="xiaomi_setup_previous">Προηγούμενο</string>
+    <string name="xiaomi_setup_open_again">Άνοιγμα ρυθμίσεων ξανά</string>
+    <string name="xiaomi_setup_fallback_note">Δεν άνοιξε απευθείας η σελίδα. Ακολούθησε τα παραπάνω βήματα στην Ασφάλεια ή τις Ρυθμίσεις.</string>
+    <string name="xiaomi_kill_lock_screen">Το HyperOS έκλεισε το Pesto όταν κλείδωσε η οθόνη και απενεργοποίησε το accessibility — έλεγξε αυτά τα βήματα για να μένει ενεργό.</string>
+    <string name="xiaomi_kill_swipe_up">Το HyperOS έκλεισε το Pesto από τα πρόσφατα και απενεργοποίησε το accessibility — έλεγξε αυτά τα βήματα για να μένει ενεργό.</string>
+    <string name="xiaomi_kill_force_stop">Το Pesto τερματίστηκε αναγκαστικά και έχασε το accessibility — έλεγξε αυτά τα βήματα για να μην το κλείνει το HyperOS.</string>
+    <string name="xiaomi_step_lock_clean_title">Μην καθαρίζεις τη μνήμη στο κλείδωμα</string>
+    <string name="xiaomi_step_lock_clean_why">Το HyperOS κλείνει εφαρμογές στο παρασκήνιο όταν κλειδώνει η οθόνη και σβήνει την πρόσβαση accessibility του Pesto.</string>
+    <string name="xiaomi_step_lock_clean_what">Άνοιξε τις ρυθμίσεις Μπαταρίας (γρανάζι στο Ασφάλεια → Μπαταρία), βρες την εκκαθάριση μνήμης όταν κλειδώνει η συσκευή και βάλε την στο «Ποτέ».</string>
+    <string name="xiaomi_step_lock_clean_action">Άνοιγμα ρυθμίσεων μπαταρίας</string>
+    <string name="xiaomi_step_autostart_battery_title">Αυτόματη εκκίνηση και μπαταρία</string>
+    <string name="xiaomi_step_autostart_battery_why">Χωρίς αυτά, το HyperOS παγώνει το Pesto στο παρασκήνιο ή δεν το ξεκινά ξανά μετά από επανεκκίνηση.</string>
+    <string name="xiaomi_step_autostart_battery_what">Στις πληροφορίες του Pesto, ενεργοποίησε την Αυτόματη εκκίνηση (Autostart) και βάλε τη Μπαταρία σε «Χωρίς περιορισμούς».</string>
+    <string name="xiaomi_step_autostart_battery_action">Άνοιγμα πληροφοριών εφαρμογής</string>
+    <string name="xiaomi_step_autostart_list_action">Άνοιγμα λίστας Autostart</string>
+    <string name="xiaomi_step_lock_recents_title">Κλείδωσε το Pesto στα πρόσφατα</string>
+    <string name="xiaomi_step_lock_recents_why">Όταν καθαρίζεις τα πρόσφατα, το HyperOS κλείνει το Pesto αν δεν είναι κλειδωμένο.</string>
+    <string name="xiaomi_step_lock_recents_what">Άνοιξε τα πρόσφατα, κράτα πατημένο το Pesto και πάτησε το λουκέτο — ή άνοιξε Ρυθμίσεις Ασφάλειας → Ενίσχυση ταχύτητας → Κλείδωμα εφαρμογών και ενεργοποίησε το Pesto.</string>
+    <string name="xiaomi_step_lock_recents_action">Άνοιγμα ρυθμίσεων ασφάλειας</string>
     <string name="settings_backend">Σύνδεση με τον backend</string>
     <string name="settings_backend_url">Διεύθυνση</string>
     <string name="settings_backend_status">Ο backend</string>

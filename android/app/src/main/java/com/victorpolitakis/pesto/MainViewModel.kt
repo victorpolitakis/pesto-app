@@ -1,5 +1,6 @@
 package com.victorpolitakis.pesto
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.victorpolitakis.pesto.nav.SettingsSection
 import com.victorpolitakis.pesto.permissions.PermissionFlow
@@ -12,15 +13,32 @@ import kotlinx.coroutines.flow.receiveAsFlow
  * Keeps the permission flow across rotations, so "asked in this visit" is not
  * forgotten, and passes C3's requests to the navigation (Activity → NavHost).
  */
-class MainViewModel : ViewModel() {
+class MainViewModel(private val savedStateHandle: SavedStateHandle) : ViewModel() {
     private var flow: PermissionFlow? = null
     private val settingsRequests = Channel<SettingsSection>(Channel.BUFFERED)
+    private val xiaomiSetupRequests = Channel<Unit>(Channel.BUFFERED)
+
+    /** True while the guided HyperOS setup screen is open so settings round-trips and process death don't interrupt it. */
+    val isXiaomiSetupActive: Boolean
+        get() = savedStateHandle.get<Boolean>(KEY_XIAOMI_ACTIVE) ?: false
 
     /** The sections of Settings that C3 opens: the pairing (Δ24). */
     val openSettings: Flow<SettingsSection> = settingsRequests.receiveAsFlow()
 
+    /** C3 opens the guided HyperOS keep-alive steps on Xiaomi-family phones. */
+    val openXiaomiSetup: Flow<Unit> = xiaomiSetupRequests.receiveAsFlow()
+
     fun requestSettings(section: SettingsSection) {
         settingsRequests.trySend(section)
+    }
+
+    fun requestXiaomiSetup() {
+        setXiaomiSetupActive(true)
+        xiaomiSetupRequests.trySend(Unit)
+    }
+
+    fun setXiaomiSetupActive(active: Boolean) {
+        savedStateHandle[KEY_XIAOMI_ACTIVE] = active
     }
 
     /** A new flow when the order changed (the overlay method, Δ12): what was asked starts over. */
@@ -29,5 +47,9 @@ class MainViewModel : ViewModel() {
 
     fun onStop() {
         flow?.onStop()
+    }
+
+    private companion object {
+        const val KEY_XIAOMI_ACTIVE = "xiaomi_setup_active"
     }
 }

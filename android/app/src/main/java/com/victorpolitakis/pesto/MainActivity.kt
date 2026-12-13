@@ -15,6 +15,7 @@ import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.nav.PestoNavHost
 import com.victorpolitakis.pesto.nav.SettingsSection
 import com.victorpolitakis.pesto.permissions.AccessibilityStatus
+import com.victorpolitakis.pesto.permissions.HyperOsRecoveryCheck
 import com.victorpolitakis.pesto.permissions.PermissionPrefs
 import com.victorpolitakis.pesto.permissions.RequirementActions
 import com.victorpolitakis.pesto.permissions.RequirementChecks
@@ -37,6 +38,7 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
     @Inject lateinit var checks: RequirementChecks
     @Inject lateinit var prefs: PermissionPrefs
+    @Inject lateinit var hyperOsRecovery: HyperOsRecoveryCheck
     @Inject lateinit var pairing: PairingRepository
     @Inject lateinit var settings: SettingsRepository
     @Inject lateinit var log: PestoLog
@@ -49,7 +51,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         logStartupDiagnosticsOnce()
-        actions = RequirementActions(this, prefs, checks, log, openPairing = { vm.requestSettings(SettingsSection.BACKEND) })
+        actions = RequirementActions(
+            this,
+            prefs,
+            checks,
+            log,
+            openPairing = { vm.requestSettings(SettingsSection.BACKEND) },
+            openXiaomi = { vm.requestXiaomiSetup() },
+        )
         // A new overlay method changes what C3 asks for (Δ12): asked at once, not at the next open.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -58,7 +67,13 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             PestoTheme {
-                PestoNavHost(openSettings = vm.openSettings, onRequest = actions::request)
+                PestoNavHost(
+                    openSettings = vm.openSettings,
+                    onRequest = actions::request,
+                    openXiaomiSetup = vm.openXiaomiSetup,
+                    onXiaomiSetupActiveChanged = vm::setXiaomiSetupActive,
+                    onXiaomiSetupFinished = ::launchAskNext,
+                )
             }
         }
     }
@@ -82,13 +97,17 @@ class MainActivity : ComponentActivity() {
 
     /** The first missing requirement, never one already asked in this visit. The order is read every time. */
     private suspend fun askNext() {
-        val initialStatus = checks.accessibilityStatus()
-        if (initialStatus == AccessibilityStatus.ENABLED_NOT_CONNECTED) {
-            val resolved = checks.awaitAccessibilityRebind()
-            log.event("accessibility rebind wait status=$resolved manager=${checks.isAccessibilityListedByManager()}")
+        if (vm.isXiaomiSetupActive) return
+        val status = if (checks.accessibilityStatus() == AccessibilityStatus.ENABLED_NOT_CONNECTED) {
+            checks.awaitAccessibilityRebind().also { resolved ->
+                log.event("accessibility rebind wait status=$resolved manager=${checks.isAccessibilityListedByManager()}")
+            }
+        } else {
+            checks.accessibilityStatus()
         }
+        hyperOsRecovery.evaluate(status)
         val order = checks.order
-        val missing = checks.missing(xiaomiShown = prefs.wasXiaomiShown(), paired = pairing.isPaired())
+        val missing = checks.missing(xiaomiShown = prefs.isXiaomiSetupDone(), paired = pairing.isPaired())
         val next = vm.flow(order).next(missing) ?: return
         log.event(
             "permission request=$next missing=$missing a11y=${checks.accessibilityStatus()} manager=${checks.isAccessibilityListedByManager()}",

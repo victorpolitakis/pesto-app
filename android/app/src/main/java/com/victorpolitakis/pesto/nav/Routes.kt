@@ -33,6 +33,8 @@ object Routes {
     @Serializable data class ProfileDetail(val id: String)
 
     @Serializable data class HistoryDetail(val id: Long)
+
+    @Serializable data class XiaomiSetup(val fromSettings: Boolean = false)
 }
 
 /** The sections of Settings, in their order (C11). Home's Languages and C3's pairing open one directly. */

@@ -50,7 +50,7 @@ class SettingsViewModel @Inject constructor(
 
     /** The permissions of C3 for the method in the file (the Xiaomi page and the pairing have their own sections). */
     private val permissions = combine(settings.stored, resumes, checks.accessibilityConnected) { s, _, _ ->
-        val xiaomiShown = prefs.wasXiaomiShown()
+        val xiaomiShown = prefs.isXiaomiSetupDone()
         val paired = pairing.isPaired()
         checks.order(s.overlayMethod)
             .filter { it in PERMISSIONS }
