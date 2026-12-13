@@ -14,6 +14,7 @@ import com.victorpolitakis.pesto.dictation.Bounds
 import com.victorpolitakis.pesto.dictation.ButtonDecision
 import com.victorpolitakis.pesto.dictation.DictationController
 import com.victorpolitakis.pesto.dictation.FieldRules
+import com.victorpolitakis.pesto.dictation.FieldState
 import com.victorpolitakis.pesto.dictation.Trigger
 import com.victorpolitakis.pesto.local.OfflinePreload
 import com.victorpolitakis.pesto.overlay.OverlayController
@@ -30,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -66,6 +68,8 @@ class PestoAccessibilityService : AccessibilityService() {
     private val attachment = WindowAttachmentState()
     private var earlyAttachPulse: Runnable? = null
     private var pendingNoMicHide: Runnable? = null
+    private var ownReadRunning = false
+    private var ownReadAgain = false
 
     private var overlay: OverlayController? = null
     private var tracker: FocusTracker? = null
@@ -241,21 +245,66 @@ class PestoAccessibilityService : AccessibilityService() {
     }
 
     private fun update() {
-        val overlay = overlay ?: return
         val tracker = tracker ?: return
+        if (mayEditOwnField()) {
+            updateOffMainThread(tracker)
+            return
+        }
+        val keyboard = tracker.keyboardWindow(this)
+        val field = tracker.focusedField()
+        applyUpdate(keyboard, field) { findMic(keyboard) }
+    }
+
+    /** With no editor it could still be our own field closing, and there is no button to hurry for. */
+    private fun mayEditOwnField(): Boolean = bridge.editorInfo?.packageName.let { it == null || it == packageName }
+
+    /**
+     * In Pesto's own fields the keyboard waits for our main thread (its InputConnection calls).
+     * Reading the keyboard's nodes from that same thread made each wait for the other until the
+     * timeouts, freezing the Assistant for seconds. Here the reads run on another thread.
+     */
+    private fun updateOffMainThread(tracker: FocusTracker) {
+        if (ownReadRunning) {
+            ownReadAgain = true
+            return
+        }
+        ownReadRunning = true
+        serviceScope.launch {
+            val keyboard = tracker.keyboardWindow(this@PestoAccessibilityService)
+            val field = tracker.focusedField()
+            val match = findMic(keyboard)
+            withContext(Dispatchers.Main) {
+                ownReadRunning = false
+                val again = ownReadAgain || !mayEditOwnField()
+                ownReadAgain = false
+                if (mayEditOwnField()) applyUpdate(keyboard, field) { match }
+                if (again) scheduler.request(UpdateUrgency.CONTENT)
+            }
+        }
+    }
+
+    private fun findMic(keyboard: KeyboardWindow?): MicMatch? {
+        val root = keyboard?.root ?: return null
+        return MicAnchor.find(
+            keyboardRoot = root,
+            imeBounds = keyboard.bounds,
+            preferredViewId = keyboard.packageName?.let(anchorCacheStore.cache::viewIdFor),
+            imePackage = keyboard.packageName,
+        )
+    }
+
+    private fun applyUpdate(keyboard: KeyboardWindow?, field: FieldState?, findLive: () -> MicMatch?) {
+        val overlay = overlay ?: return
         val engine = anchorEngine ?: return
 
         val now = SystemClock.uptimeMillis()
-        val keyboard = tracker.keyboardWindow(this)
         val keyboardVisible = keyboard != null
         attachment.onKeyboardVisibilityChanged(keyboardVisible)
-        val field = tracker.focusedField()
 
         val orientation = resources.configuration.orientation
         val cacheKey = keyboard?.packageName?.let { pkg ->
             AnchorCacheKey(pkg, orientation, keyboard.bounds.width, keyboard.bounds.height)
         }
-        val preferredViewId = keyboard?.packageName?.let(anchorCacheStore.cache::viewIdFor)
 
         var findMs = 0L
         var liveWindowBounds: Bounds? = null
@@ -285,14 +334,8 @@ class PestoAccessibilityService : AccessibilityService() {
                 buttonShown = true
             },
             findLive = {
-                val root = keyboard?.root ?: return@resolve null
                 val startFind = SystemClock.uptimeMillis()
-                val match = MicAnchor.find(
-                    keyboardRoot = root,
-                    imeBounds = keyboard.bounds,
-                    preferredViewId = preferredViewId,
-                    imePackage = keyboard.packageName,
-                )
+                val match = findLive()
                 findMs = SystemClock.uptimeMillis() - startFind
                 liveWindowBounds = match?.boundsInWindow
                 match

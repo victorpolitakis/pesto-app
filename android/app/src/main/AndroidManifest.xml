@@ -70,6 +70,11 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <service
+            android:name=".accessibility.ReconnectJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- The offline model in a process of its own: under memory pressure it goes, not the accessibility service. -->
         <service
             android:name=".local.AsrService"
