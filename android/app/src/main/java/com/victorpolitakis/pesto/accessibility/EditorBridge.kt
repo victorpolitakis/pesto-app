@@ -34,11 +34,29 @@ class EditorBridge @Inject constructor() {
     val isConnected get() = service != null
 
     fun focusedNode(): AccessibilityNodeInfo? = try {
-        service?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+        service?.let { s ->
+            s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable } ?: ownFocusedNode(s)
+        }
     } catch (_: IllegalStateException) {
         null
     } catch (_: SecurityException) {
         null
+    }
+
+    /**
+     * Compose answers findFocus only after the focused node has been read once, which nobody does
+     * in Pesto's own screens: look for it there. Other apps keep the cheap path.
+     */
+    private fun ownFocusedNode(service: PestoAccessibilityService): AccessibilityNodeInfo? {
+        if (editorInfo?.packageName != service.packageName) return null
+        val root = service.rootInActiveWindow?.takeIf { it.packageName == service.packageName } ?: return null
+        val queue = ArrayDeque(listOf(root))
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (node.isFocused && node.isEditable) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+        return null
     }
 
     /** Text around the cursor from the field itself, the reliable source (spike S4). */

@@ -34,7 +34,7 @@ class AccessibilityInserter @Inject constructor(
     private val log: PestoLog,
 ) : Inserter {
     override suspend fun insert(text: String, terms: Set<String>): InsertMethod {
-        val node = bridge.focusedNode()
+        val node = withContext(Dispatchers.IO) { bridge.focusedNode() }
         val editor = bridge.editorInfo
         // C7, checked again at insertion: the focus may have moved to a password field.
         val password = node == null || node.isPassword ||

@@ -111,11 +111,6 @@ class PestoAccessibilityService : AccessibilityService() {
     // Events from our own windows only trigger an update that changes nothing,
     // so they are not filtered: filtering our package would also hide the test screen.
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        // First opening after a process start: shows whether the keyboard's own events reveal its
-        // window id before the batched window update does.
-        if (attachment.lastAllowedStartInput && attachment.attachedWindowId == null) {
-            log.button("first_open_event type=${event.eventType} package=${event.packageName} winId=${event.windowId}")
-        }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             onViewClicked(event)
             return
