@@ -737,9 +737,9 @@ def test_global_semaphore_returns_503_when_saturated(settings):
     settings.assistant_queue_timeout_s = 0.05
 
     async def post_asgi(app, query: str) -> tuple[int, dict[str, str], dict]:
-        payload = json.dumps(
-            {"type": "plan", "locale": "en", "query": query}
-        ).encode("utf-8")
+        payload = json.dumps({"type": "plan", "locale": "en", "query": query}).encode(
+            "utf-8"
+        )
         sent = False
         status_code = 0
         resp_headers: dict[str, str] = {}
@@ -1004,3 +1004,64 @@ def test_escape_xml_and_format_answer_prompt_escape_quotes_in_attributes():
     assert 'profile="raw&quot; x=&quot;1"' in prompt
     assert '<dictation index="0"' in prompt
     assert "» Γραμμή 1\n» Γραμμή 2" in prompt
+
+
+def test_invalid_utf8_and_malformed_json_return_422_without_input_echo(settings):
+    client, _, _ = make_client(settings)
+    with client:
+        bad_utf8 = client.post(
+            "/v1/assistant",
+            headers={**AUTH, "Content-Type": "application/json"},
+            content=b"\xff\xfe",
+        )
+        assert bad_utf8.status_code == 422
+        assert bad_utf8.json() == {"detail": "invalid_utf8"}
+
+        secret_text = "private-dictation-not-echoed"
+        bad_fields = client.post(
+            "/v1/assistant",
+            headers=AUTH,
+            json={"type": "plan", "locale": "el", "query": secret_text, "extra": 1},
+        )
+        assert bad_fields.status_code == 422
+        assert secret_text not in bad_fields.text
+
+
+def test_invalid_or_negative_content_length_returns_400(settings):
+    app = create_app(settings, stt_factory=FakeSttFactory(), provider=FakeLlm())
+
+    async def send_with_cl(cl_value: bytes) -> tuple[int, dict]:
+        status_code = 0
+        chunks: list[bytes] = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/assistant",
+            "raw_path": b"/v1/assistant",
+            "query_string": b"",
+            "headers": [
+                (b"authorization", f"Bearer {TOKEN}".encode()),
+                (b"content-length", cl_value),
+            ],
+        }
+        await app(scope, receive, send)
+        return status_code, json.loads(b"".join(chunks))
+
+    for bad_cl in (b"not-a-number", b"-1"):
+        status, body = asyncio.run(send_with_cl(bad_cl))
+        assert status == 400
+        assert body == {"detail": "invalid_content_length"}

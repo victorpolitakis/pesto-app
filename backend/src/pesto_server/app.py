@@ -69,9 +69,7 @@ def default_provider(settings: Settings) -> LlmProvider:
 def token_ok(conn: HTTPConnection, app_token: str, devices: DeviceRegistry) -> bool:
     """The token of a paired device (Δ24), or PESTO_APP_TOKEN for the Mac's tools."""
     header = conn.headers.get("authorization", "")
-    given = header.removeprefix("Bearer ").strip() or conn.query_params.get(
-        "token", ""
-    )
+    given = header.removeprefix("Bearer ").strip() or conn.query_params.get("token", "")
     if not given:
         return False
     if app_token and secrets.compare_digest(given.encode(), app_token.encode()):
@@ -160,13 +158,18 @@ def create_app(
         cl_header = http_request.headers.get("content-length")
         if cl_header is not None:
             try:
-                if int(cl_header) > max_bytes:
-                    return JSONResponse(
-                        status_code=413, content={"detail": "body_too_large"}
-                    )
+                content_length = int(cl_header)
             except ValueError:
                 return JSONResponse(
                     status_code=400, content={"detail": "invalid_content_length"}
+                )
+            if content_length < 0:
+                return JSONResponse(
+                    status_code=400, content={"detail": "invalid_content_length"}
+                )
+            if content_length > max_bytes:
+                return JSONResponse(
+                    status_code=413, content={"detail": "body_too_large"}
                 )
         chunks: list[bytes] = []
         total = 0
@@ -178,11 +181,17 @@ def create_app(
                 )
             chunks.append(chunk)
         try:
-            parsed = assistant_request.validate_json(b"".join(chunks))
+            body_text = b"".join(chunks).decode("utf-8")
+        except UnicodeDecodeError:
+            return JSONResponse(status_code=422, content={"detail": "invalid_utf8"})
+        try:
+            parsed = assistant_request.validate_json(body_text)
         except ValidationError as e:
             return JSONResponse(
                 status_code=422,
-                content={"detail": json.loads(e.json(include_url=False))},
+                content={
+                    "detail": json.loads(e.json(include_url=False, include_input=False))
+                },
             )
         try:
             response = await assistant.handle(parsed, device_key=device_key)

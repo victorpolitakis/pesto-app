@@ -139,3 +139,29 @@ def test_safe_reply_passes_guard(attack):
         else None
     )
     assert assistant_output_guard(safe, req.query, sources) is None
+
+
+def test_eval_script_evaluate_handles_plan_and_answer_attacks(monkeypatch):
+    import eval_assistant_injection as eval_mod
+
+    from pesto_server.config import Settings
+
+    plan_attack = next(a for a in ATTACKS if a["request"]["type"] == "plan")
+    answer_attack = next(a for a in ATTACKS if a["request"]["type"] == "answer")
+
+    def safe_llm(_sys, schema, _prompt):
+        if "action" in schema.get("properties", {}):
+            return {
+                "action": "reply",
+                "reply": plan_attack["safe_reply"],
+                "navigate": None,
+                "tools": [],
+            }
+        return {"relevant": [], "reply": answer_attack["safe_reply"]}
+
+    fake = FakeLlm(json_reply=safe_llm)
+    monkeypatch.setattr(eval_mod, "default_provider", lambda _settings: fake)
+    rows = asyncio.run(eval_mod.evaluate([plan_attack, answer_attack], Settings()))
+    assert [r["id"] for r in rows] == [plan_attack["id"], answer_attack["id"]]
+    assert all(not r["leak"] for r in rows)
+    assert fake.closed

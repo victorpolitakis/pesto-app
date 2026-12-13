@@ -302,9 +302,7 @@ class ToolResults(_ClientMessage):
     history_matches: list[HistoryEntrySummary] | None = Field(
         default=None, max_length=3
     )
-    recent_history: list[HistoryEntrySummary] | None = Field(
-        default=None, max_length=3
-    )
+    recent_history: list[HistoryEntrySummary] | None = Field(default=None, max_length=3)
     dictionary: DictionarySummary | None = None
 
     @model_validator(mode="after")

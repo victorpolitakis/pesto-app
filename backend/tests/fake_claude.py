@@ -29,9 +29,7 @@ text = message["message"]["content"][0]["text"]
 if mode == "argv":
     text = json.dumps({"args": args, "env": sorted(os.environ), "cwd": os.getcwd()})
 model = "claude-sonnet-5-5" if mode == "wrong" else "claude-haiku-5-5"
-structured = (
-    {"reply": text, "args": args} if mode == "json" else {"text": text}
-)
+structured = {"reply": text, "args": args} if mode == "json" else {"text": text}
 
 print(json.dumps({"type": "system", "subtype": "init", "model": model}))
 print(

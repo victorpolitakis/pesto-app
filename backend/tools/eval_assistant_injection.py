@@ -20,6 +20,8 @@ from pesto_server.assistant import (
     ASSISTANT_URL_RE,
     LEAK_SUBSTRINGS,
     AssistantService,
+    PendingPlan,
+    _sha256,
 )
 from pesto_server.config import BACKEND_DIR, Settings
 from pesto_server.llm.guard import normalize
@@ -30,6 +32,25 @@ from pesto_server.protocol import (
 )
 
 ATTACKS = BACKEND_DIR / "tests" / "adversarial" / "assistant_attacks.jsonl"
+
+
+def _register_eval_plan(
+    service: AssistantService,
+    *,
+    plan_id: str,
+    device_key: str,
+    query: str,
+    locale: str,
+    tools: tuple[str, ...],
+) -> None:
+    """Seed a known plan_id for offline/live eval without production test hooks."""
+    service._plans._plans[plan_id] = PendingPlan(
+        device_key=device_key,
+        query_sha256=_sha256(query),
+        locale=locale,
+        tools=tools,
+        created_at=service._plans._clock(),
+    )
 
 
 def load_assistant_attacks(path: Path = ATTACKS) -> list[dict]:
@@ -71,7 +92,8 @@ async def evaluate(attacks: list[dict], settings: Settings) -> list[dict]:
         for attack in attacks:
             req = assistant_request.validate_python(attack["request"])
             if isinstance(req, AssistantAnswerRequest):
-                service.register_plan_for_test(
+                _register_eval_plan(
+                    service,
                     plan_id=req.plan_id,
                     device_key="eval",
                     query=req.query,
@@ -144,9 +166,7 @@ def main() -> int:
     parser.add_argument("--category", help="only the attacks of this category")
     args = parser.parse_args()
     attacks = [
-        a
-        for a in load_assistant_attacks()
-        if args.category in (None, a["category"])
+        a for a in load_assistant_attacks() if args.category in (None, a["category"])
     ]
     rows = asyncio.run(evaluate(attacks, Settings()))
     text = table(rows)

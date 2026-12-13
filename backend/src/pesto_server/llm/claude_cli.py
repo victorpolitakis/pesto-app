@@ -293,7 +293,8 @@ class ClaudeCodeCli:
             effort or self._effort,
         )
         try:
-            async with asyncio.timeout(timeout_s or self._timeout_s):
+            effective_timeout = timeout_s if timeout_s is not None else self._timeout_s
+            async with asyncio.timeout(effective_timeout):
                 data, usage = await proc.run_json(prompt, self._model)
         except TimeoutError as e:
             raise LlmError("timeout") from e
