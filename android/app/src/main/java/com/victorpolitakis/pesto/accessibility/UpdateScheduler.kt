@@ -41,6 +41,20 @@ class UpdateScheduler(
         scheduleAt(maxOf(earliest, now), now)
     }
 
+    /**
+     * Runs immediately on the current turn without waiting for [urgentMinIntervalMs],
+     * used for keyboard-appearance transitions so an earlier empty startInput check never
+     * delays showing the mic button by a frame.
+     */
+    fun requestNow() {
+        val now = nowMs()
+        if (!running) {
+            runNow(now)
+            return
+        }
+        scheduleAt(now, now)
+    }
+
     /** Schedules a verification pass after [delayMs], unless an earlier update is already pending. */
     fun scheduleFollowUp(delayMs: Long) {
         val now = nowMs()
@@ -82,14 +96,22 @@ class UpdateScheduler(
          * Classifies an accessibility event. Returns null when idle so scrolling or animations
          * in other apps do not trigger window/node queries when no keyboard or editor is active.
          */
-        fun classifyEvent(eventType: Int, keyboardVisible: Boolean, hasActiveEditor: Boolean): UpdateUrgency? = when (eventType) {
+        fun classifyEvent(
+            eventType: Int,
+            keyboardVisible: Boolean,
+            hasActiveEditor: Boolean,
+            isImePackage: Boolean = false,
+        ): UpdateUrgency? = when (eventType) {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             -> UpdateUrgency.IMMEDIATE
 
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
-                if (keyboardVisible || hasActiveEditor) UpdateUrgency.CONTENT else null
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> when {
+                isImePackage -> UpdateUrgency.IMMEDIATE
+                !keyboardVisible && !hasActiveEditor -> null
+                else -> UpdateUrgency.CONTENT
+            }
 
             else -> null
         }

@@ -83,6 +83,9 @@ class OverlayController(
     val isWindowAttached: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && attachedOverlay?.isReady == true
 
+    val hasPreparedAttachedSurface: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && attachedOverlay?.hasPreparedSurface == true
+
     val attachedWindowId: Int?
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) attachedOverlay?.attachedWindowId else null
 
@@ -92,12 +95,25 @@ class OverlayController(
             methods.current() == OverlayMethod.ACCESSIBILITY
 
     /**
-     * Inflates the fallback mic button once and, when window attachment is unavailable on
-     * [OverlayMethod.ACCESSIBILITY] (API 33), attaches it hidden so showing is a single relayout.
+     * Pre-warms the overlay at service startup: on API 34+ with [OverlayMethod.ACCESSIBILITY],
+     * pre-creates and pre-draws the attached [SurfaceControl] (hidden) at [prewarmPlacement] or
+     * default mic button size alongside the hidden touch target so the very first keyboard open
+     * after a restart has zero drawing or surface-allocation cost. On API 33, attaches the
+     * fallback button hidden.
      */
-    fun prepareButton() {
+    fun prepareButton(prewarmPlacement: AttachedButtonPlacement? = null) {
         if (supportsWindowAttachment()) {
             ensureTouchTargetAttachedHidden()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val min = context.resources.getDimensionPixelSize(R.dimen.mic_button_min)
+                val size = prewarmPlacement?.size ?: min
+                val ok = attachedOverlay?.prewarm(
+                    size = size,
+                    x = prewarmPlacement?.windowX,
+                    y = prewarmPlacement?.windowY,
+                ) == true
+                log.button("prewarm ok=$ok size=$size pos=${prewarmPlacement?.windowX},${prewarmPlacement?.windowY}")
+            }
             return
         }
         val view = ensureButtonView()
@@ -158,10 +174,22 @@ class OverlayController(
         return ok
     }
 
-    /** Re-attaches an already-created overlay to [windowId] when the IME re-creates its surface. */
-    fun reattachAttachedOverlay(windowId: Int, visible: Boolean, reason: String): Boolean {
+    /** Attaches or re-attaches the pre-drawn overlay to [windowId] when the IME creates its surface. */
+    fun reattachAttachedOverlay(
+        windowId: Int,
+        visible: Boolean,
+        reason: String,
+        x: Int? = null,
+        y: Int? = null,
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
-        return attachedOverlay?.reattach(windowId, visible, reason) == true
+        return attachedOverlay?.attachPrewarmed(
+            windowId = windowId,
+            x = x,
+            y = y,
+            visible = visible,
+            reason = reason,
+        ) == true
     }
 
     /** Toggles visibility of an already-attached IME window button without detaching it. */

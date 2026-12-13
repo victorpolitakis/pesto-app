@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.victorpolitakis.pesto.accessibility.EditorBridge
 import com.victorpolitakis.pesto.accessibility.ReconnectJobService
 import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.SettingsRepository
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var hyperOsRecovery: HyperOsRecoveryCheck
     @Inject lateinit var pairing: PairingRepository
     @Inject lateinit var settings: SettingsRepository
+    @Inject lateinit var bridge: EditorBridge
     @Inject lateinit var log: PestoLog
 
     private val vm: MainViewModel by viewModels()
@@ -117,6 +119,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bridge.service?.ensureForeground()
     }
 
     override fun onStop() {
