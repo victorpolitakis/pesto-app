@@ -64,7 +64,7 @@ class PestoAccessibilityService : AccessibilityService() {
         onUpdate = ::update,
     )
     private val attachment = WindowAttachmentState()
-    private val earlyAttachRunnables = mutableListOf<Runnable>()
+    private var earlyAttachPulse: Runnable? = null
     private var pendingNoMicHide: Runnable? = null
 
     private var overlay: OverlayController? = null
@@ -107,6 +107,11 @@ class PestoAccessibilityService : AccessibilityService() {
     // Events from our own windows only trigger an update that changes nothing,
     // so they are not filtered: filtering our package would also hide the test screen.
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        // First opening after a process start: shows whether the keyboard's own events reveal its
+        // window id before the batched window update does.
+        if (attachment.lastAllowedStartInput && attachment.attachedWindowId == null) {
+            log.button("first_open_event type=${event.eventType} package=${event.packageName} winId=${event.windowId}")
+        }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             onViewClicked(event)
             return
@@ -187,29 +192,34 @@ class PestoAccessibilityService : AccessibilityService() {
         cancelEarlyReattachPulse()
         log.button("early_reattach_start winId=$winId reason=$reason")
         // Gboard destroys its ViewRootImpl SurfaceControl on hide and recreates it in
-        // relayoutWindow() ~15-130ms after startInput / tap, before the slide-in animation starts.
-        // Re-attaching across that window reparents the overlay onto the new IME surface before
-        // frame 1 is composited. Stops immediately once the keyboard window appears or input changes.
-        for (delay in EARLY_REATTACH_DELAYS_MS) {
-            val runnable = Runnable {
-                val ov = this.overlay ?: return@Runnable
-                if (!attachment.lastAllowedStartInput || ov.panelVisible || !ov.isWindowAttached) return@Runnable
-                if (resources.configuration.orientation != attachment.attachedOrientation) return@Runnable
-                ov.reattachAttachedOverlay(winId, visible = true, reason = "${reason}_${delay}ms")
-            }
-            earlyAttachRunnables.add(runnable)
-            if (delay == 0L) {
-                runnable.run()
-            } else {
-                main.postDelayed(runnable, delay)
+        // relayoutWindow() before the slide-in animation starts: 15-130ms after startInput / tap
+        // when warm, over 500ms after a long idle. Re-attaching across that window reparents the
+        // overlay onto the new IME surface before frame 1 is composited. Stops once the keyboard
+        // window appears or input changes, and hides if no keyboard came.
+        val startedAt = SystemClock.uptimeMillis()
+        val pulse = object : Runnable {
+            override fun run() {
+                val ov = overlay ?: return
+                if (!attachment.lastAllowedStartInput || ov.panelVisible || !ov.isWindowAttached) return
+                if (attachment.keyboardVisible) return
+                if (resources.configuration.orientation != attachment.attachedOrientation) return
+                val elapsed = SystemClock.uptimeMillis() - startedAt
+                if (elapsed > EARLY_REATTACH_MAX_MS) {
+                    ov.setAttachedButtonVisible(false)
+                    earlyAttachPulse = null
+                    return
+                }
+                ov.reattachAttachedOverlay(winId, visible = true, reason = "${reason}_${elapsed}ms")
+                main.postDelayed(this, if (elapsed < EARLY_REATTACH_FAST_MS) 12L else 32L)
             }
         }
+        earlyAttachPulse = pulse
+        pulse.run()
     }
 
     private fun cancelEarlyReattachPulse() {
-        if (earlyAttachRunnables.isEmpty()) return
-        for (r in earlyAttachRunnables) main.removeCallbacks(r)
-        earlyAttachRunnables.clear()
+        earlyAttachPulse?.let(main::removeCallbacks)
+        earlyAttachPulse = null
     }
 
     private fun scheduleDeferredHide(delayMs: Long) {
@@ -304,7 +314,7 @@ class PestoAccessibilityService : AccessibilityService() {
             supportsAttachment = overlay.supportsWindowAttachment(),
             overlayReady = overlay.isWindowAttached,
         )
-        if (focusGainWinId != null && earlyAttachRunnables.isEmpty()) {
+        if (focusGainWinId != null && earlyAttachPulse == null) {
             startEarlyReattachPulse(focusGainWinId, reason = "editable_focus")
         }
 
@@ -449,9 +459,7 @@ class PestoAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private val EARLY_REATTACH_DELAYS_MS = longArrayOf(
-            0L, 12L, 24L, 36L, 48L, 60L, 72L, 84L, 96L,
-            108L, 120L, 132L, 144L, 156L, 168L, 180L, 196L, 212L, 230L,
-        )
+        private const val EARLY_REATTACH_FAST_MS = 230L
+        private const val EARLY_REATTACH_MAX_MS = 1_800L
     }
 }
