@@ -15,6 +15,7 @@ import com.victorpolitakis.pesto.backend.BackendClient
 import com.victorpolitakis.pesto.backend.BackendConfig
 import com.victorpolitakis.pesto.backend.OkHttpBackendApi
 import com.victorpolitakis.pesto.backend.OkHttpBackendClient
+import com.victorpolitakis.pesto.backend.ShowcaseEnroller
 import com.victorpolitakis.pesto.data.AppProfileDao
 import com.victorpolitakis.pesto.data.DeviceName
 import com.victorpolitakis.pesto.data.DeviceTokenStore
@@ -24,9 +25,12 @@ import com.victorpolitakis.pesto.data.HistoryRepository
 import com.victorpolitakis.pesto.data.KeystoreTokenStore
 import com.victorpolitakis.pesto.data.MIGRATION_1_2
 import com.victorpolitakis.pesto.data.MIGRATION_2_3
+import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.PestoDatabase
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.data.TermDao
+import com.victorpolitakis.pesto.data.UnlockedDataStore
+import com.victorpolitakis.pesto.data.awaitUserUnlocked
 import com.victorpolitakis.pesto.dictation.Delivery
 import com.victorpolitakis.pesto.dictation.OutcomeDelivery
 import com.victorpolitakis.pesto.insert.Inserter
@@ -80,6 +84,8 @@ abstract class AppModule {
 
     @Binds abstract fun api(impl: OkHttpBackendApi): BackendApi
 
+    @Binds abstract fun showcaseEnroller(impl: PairingRepository): ShowcaseEnroller
+
     @Binds abstract fun transcriber(impl: AsrClient): Transcriber
 
     @Binds abstract fun modelFiles(impl: ModelStore): ModelFiles
@@ -102,9 +108,9 @@ abstract class AppModule {
 
         @Provides fun backend(router: RoutingBackendClient): BackendClient = router
 
-        // Only the URL: the token is the phone's own, from pairing (Δ24).
+        // The token is never in the APK: each phone gets its own via pairing or showcase enrolment (Δ24).
         @Provides @Singleton
-        fun backendConfig() = BackendConfig(BuildConfig.BACKEND_URL)
+        fun backendConfig() = BackendConfig(BuildConfig.BACKEND_URL, BuildConfig.SHOWCASE_SECRET)
 
         @Provides @Singleton
         fun http(): OkHttpClient = OkHttpClient.Builder()
@@ -135,7 +141,9 @@ abstract class AppModule {
 
         @Provides @Singleton
         fun settingsStore(@ApplicationContext context: Context): DataStore<Preferences> =
-            PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") }
+            UnlockedDataStore(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") }) {
+                context.awaitUserUnlocked()
+            }
 
         @Provides fun wallClock() = WallClock(System::currentTimeMillis)
     }

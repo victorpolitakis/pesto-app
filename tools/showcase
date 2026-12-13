@@ -1,0 +1,21 @@
+#!/usr/bin/env zsh
+set -euo pipefail
+
+REPO_ROOT="${0:A:h:h}"
+
+typeset -U path PATH
+path=(/opt/homebrew/bin "$HOME/.local/bin" $path)
+export PATH
+
+_load_zshrc_env() {
+  setopt localoptions no_unset no_err_exit no_monitor
+  source "$HOME/.zshrc" >/dev/null 2>&1 || true
+}
+
+if [[ -z "${SONIOX_API_KEY:-}" && -f "$HOME/.zshrc" ]]; then
+  _load_zshrc_env
+  path=(/opt/homebrew/bin "$HOME/.local/bin" $path)
+  export PATH
+fi
+
+exec python3 "$REPO_ROOT/tools/showcase.py" "$@"

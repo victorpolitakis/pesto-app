@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="en">
+    <string name="notif_dismiss_service_label">Pesto accessibility notice</string>
+    <string name="notif_dismiss_title">Hide accessibility notification</string>
+    <string name="notif_dismiss_on">On (optional)</string>
+    <string name="notif_dismiss_off">Off by default (optional)</string>
+    <string name="notif_dismiss_explained">Hides only the system notification that Pesto has accessibility access. Turning this on grants Android notification access; Pesto never logs, stores, or sends other notifications.</string>
+</resources>

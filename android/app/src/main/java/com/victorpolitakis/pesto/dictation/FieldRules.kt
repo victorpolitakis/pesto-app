@@ -58,21 +58,26 @@ object FieldRules {
     /** Fields where dictation makes no sense: the button stays hidden (Δ7). */
     private val noButtonTypes = setOf("number", "phone", "datetime")
 
+    /** Why the button must stay hidden before checking the mic anchor, or null when allowed. */
+    fun hiddenReason(field: FieldState?, keyboardVisible: Boolean, dictating: Boolean): String? {
+        val type = field?.let { inputTypeName(it.inputType) }
+        return when {
+            dictating -> "dictating"
+            field == null -> "no_editable_focus"
+            isPassword(field) -> "password"
+            type in noButtonTypes -> "field_type=$type"
+            !keyboardVisible -> "no_ime"
+            else -> null
+        }
+    }
+
     /**
      * [field] is null when nothing editable has focus. [micAnchor] is the bounds
      * of the keyboard's own mic key, which the button covers (C4). Without it, no
      * button (Δ15).
      */
     fun button(field: FieldState?, keyboardVisible: Boolean, micAnchor: Bounds?, dictating: Boolean): ButtonDecision {
-        val type = field?.let { inputTypeName(it.inputType) }
-        return when {
-            dictating -> ButtonDecision.Hidden("dictating")
-            field == null -> ButtonDecision.Hidden("no_editable_focus")
-            isPassword(field) -> ButtonDecision.Hidden("password")
-            type in noButtonTypes -> ButtonDecision.Hidden("field_type=$type")
-            !keyboardVisible -> ButtonDecision.Hidden("no_ime")
-            micAnchor == null -> ButtonDecision.Hidden("no_mic_anchor")
-            else -> ButtonDecision.Show(micAnchor)
-        }
+        hiddenReason(field, keyboardVisible, dictating)?.let { return ButtonDecision.Hidden(it) }
+        return if (micAnchor == null) ButtonDecision.Hidden("no_mic_anchor") else ButtonDecision.Show(micAnchor)
     }
 }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,14 +18,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +85,7 @@ fun AssistantRoute(
         onNavigate = onNavigate,
         onOpenDictation = onOpenDictation,
         onOpenPairing = onOpenPairing,
+        onClearChat = viewModel::clearChat,
         modifier = modifier,
     )
 }
@@ -102,8 +106,10 @@ fun AssistantScreen(
     onOpenDictation: (Long) -> Unit,
     onOpenPairing: () -> Unit,
     modifier: Modifier = Modifier,
+    onClearChat: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
+    var confirmingClear by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.messages.size, state.busy) {
         val total = state.messages.size + if (state.busy) 1 else 0
         if (total > 0) listState.scrollToItem(total - 1)
@@ -112,10 +118,27 @@ fun AssistantScreen(
     Column(
         modifier
             .fillMaxSize()
-            .imePadding()
             .testTag("screen_assistant"),
     ) {
-        PestoTopBar(stringResource(R.string.cd_chatbot), onBack)
+        PestoTopBar(
+            title = stringResource(R.string.cd_chatbot),
+            onBack = onBack,
+            actions = {
+                // Nothing to clear in an empty conversation; never cut a pending reply.
+                if (state.messages.isNotEmpty()) {
+                    IconButton(
+                        onClick = { confirmingClear = true },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("assistant_clear"),
+                    ) {
+                        Icon(
+                            painterResource(AppIcons.Delete),
+                            contentDescription = stringResource(R.string.cd_assistant_clear),
+                        )
+                    }
+                }
+            },
+        )
         if (!state.loading && !state.paired) {
             UnpairedCard(onOpenPairing, Modifier.weight(1f))
         } else {
@@ -145,12 +168,43 @@ fun AssistantScreen(
             }
             ComposerBar(
                 input = input,
-                enabled = !state.loading && state.paired && !state.busy && state.cooldownSeconds == 0,
+                sendEnabled = !state.loading && state.paired && !state.busy && state.cooldownSeconds == 0,
                 onInputChange = onInputChange,
                 onSend = { if (input.isNotBlank()) onSend(input) },
             )
         }
+        if (confirmingClear) {
+            ClearChatDialog(
+                onConfirm = {
+                    confirmingClear = false
+                    onClearChat()
+                },
+                onDismiss = { confirmingClear = false },
+            )
+        }
     }
+}
+
+@Composable
+private fun ClearChatDialog(onConfirm: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("assistant_clear_confirm"),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(stringResource(R.string.delete)) }
+        },
+        modifier = modifier.testTag("assistant_clear_dialog"),
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("assistant_clear_cancel")) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        title = { Text(stringResource(R.string.assistant_clear_title)) },
+        text = { Text(stringResource(R.string.assistant_clear_confirm)) },
+    )
 }
 
 @Composable
@@ -292,12 +346,13 @@ private fun ThinkingBubble(modifier: Modifier = Modifier) {
 @Composable
 private fun ComposerBar(
     input: String,
-    enabled: Boolean,
+    sendEnabled: Boolean,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val canSend = enabled && input.isNotBlank()
+    // Only sending waits for the reply. A disabled field would lose the focus and close the keyboard.
+    val canSend = sendEnabled && input.isNotBlank()
     Row(
         modifier
             .fillMaxWidth()
@@ -310,7 +365,6 @@ private fun ComposerBar(
             value = input,
             onValueChange = onInputChange,
             modifier = Modifier.weight(1f).testTag("assistant_input"),
-            enabled = enabled,
             placeholder = { Text(stringResource(R.string.assistant_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             maxLines = 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

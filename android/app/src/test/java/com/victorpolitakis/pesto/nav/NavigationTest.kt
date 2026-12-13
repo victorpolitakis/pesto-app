@@ -78,6 +78,7 @@ class NavigationTest {
                 undo.show("deleted") { restored++ }
             }
         }
+        composable<Routes.XiaomiSetup> { Placeholder("route_xiaomi_setup") }
     }
 
     @Test
@@ -203,5 +204,29 @@ class NavigationTest {
         // PROFILE_DETAIL without profileId falls back cleanly to PROFILES tab.
         rule.runOnUiThread { nav.navigateFromAssistant(NavigationTarget(AssistantDestination.PROFILE_DETAIL)) }
         rule.onNodeWithTag("route_profiles").assertIsDisplayed()
+    }
+
+    @Test
+    fun `C3 opens XiaomiSetup without the bottom bar and reports active state`() {
+        val activeStates = mutableListOf<Boolean>()
+        rule.setContent {
+            PestoTheme {
+                nav = rememberNavController()
+                PestoNavHost(
+                    openSettings = emptyFlow(),
+                    onRequest = {},
+                    openXiaomiSetup = flowOf(Unit),
+                    onXiaomiSetupActiveChanged = { activeStates += it },
+                    navController = nav,
+                ) { controller, undo -> placeholders(controller, undo) }
+            }
+        }
+        rule.onNodeWithTag("route_xiaomi_setup").assertIsDisplayed()
+        rule.onNodeWithTag("bottom_bar").assertDoesNotExist()
+        rule.runOnIdle { assertTrue(activeStates.last()) }
+
+        rule.runOnUiThread { nav.popBackStack() }
+        rule.onNodeWithTag("route_home").assertIsDisplayed()
+        rule.runOnIdle { assertTrue(!activeStates.last()) }
     }
 }
