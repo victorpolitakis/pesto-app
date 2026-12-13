@@ -168,7 +168,7 @@ fun AssistantScreen(
             }
             ComposerBar(
                 input = input,
-                enabled = !state.loading && state.paired && !state.busy && state.cooldownSeconds == 0,
+                sendEnabled = !state.loading && state.paired && !state.busy && state.cooldownSeconds == 0,
                 onInputChange = onInputChange,
                 onSend = { if (input.isNotBlank()) onSend(input) },
             )
@@ -346,12 +346,13 @@ private fun ThinkingBubble(modifier: Modifier = Modifier) {
 @Composable
 private fun ComposerBar(
     input: String,
-    enabled: Boolean,
+    sendEnabled: Boolean,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val canSend = enabled && input.isNotBlank()
+    // Only sending waits for the reply. A disabled field would lose the focus and close the keyboard.
+    val canSend = sendEnabled && input.isNotBlank()
     Row(
         modifier
             .fillMaxWidth()
@@ -364,7 +365,6 @@ private fun ComposerBar(
             value = input,
             onValueChange = onInputChange,
             modifier = Modifier.weight(1f).testTag("assistant_input"),
-            enabled = enabled,
             placeholder = { Text(stringResource(R.string.assistant_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             maxLines = 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

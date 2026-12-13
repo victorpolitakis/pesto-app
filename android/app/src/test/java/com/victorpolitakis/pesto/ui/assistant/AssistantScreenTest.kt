@@ -131,6 +131,28 @@ class AssistantScreenTest {
     }
 
     @Test
+    fun `the next message can be typed but not sent while the assistant thinks`() {
+        var typed = ""
+        rule.setContent {
+            PestoTheme {
+                AssistantScreen(
+                    input = "Επόμενο",
+                    state = AssistantState(paired = true, busy = true, loading = false),
+                    onInputChange = { typed = it },
+                    onSend = {},
+                    onBack = {},
+                    onNavigate = {},
+                    onOpenDictation = {},
+                    onOpenPairing = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("assistant_input").performTextInput("!")
+        assertEquals(true, "!" in typed)
+        rule.onNodeWithTag("assistant_send").assertIsNotEnabled()
+    }
+
+    @Test
     fun `expired and rate-limited error bubbles render localized text and cooldown disables send`() {
         val messages = listOf(
             ChatMessage(id = 1, isUser = false, isError = true, errorKind = AssistantErrorKind.EXPIRED),
