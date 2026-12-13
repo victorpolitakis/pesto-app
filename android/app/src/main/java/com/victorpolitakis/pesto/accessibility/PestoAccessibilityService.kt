@@ -119,7 +119,13 @@ class PestoAccessibilityService : AccessibilityService() {
         log.event(
             "service connected foreground=$foregroundStarted restoredWin=${attachment.attachedWindowId} prewarmed=${overlay?.hasPreparedAttachedSurface == true}",
         )
-        scheduler.requestNow()
+        serviceScope.launch {
+            focusTracker.awaitWindows(this@PestoAccessibilityService)
+            withContext(Dispatchers.Main) {
+                log.event("windows ready")
+                scheduler.requestNow()
+            }
+        }
     }
 
     /** Retries promoting the service to foreground (e.g. called when MainActivity resumes). */
@@ -444,6 +450,7 @@ class PestoAccessibilityService : AccessibilityService() {
         val overlay = overlay ?: return
         val tracker = tracker ?: return
         val engine = anchorEngine ?: return
+        if (!tracker.windowsReady) return // an update follows as soon as they are
 
         val keyboardMeta = tracker.keyboardWindowMeta(this)
         val keyboardVisible = keyboardMeta != null

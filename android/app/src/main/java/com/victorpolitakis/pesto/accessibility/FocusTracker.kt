@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.victorpolitakis.pesto.dictation.Bounds
 import com.victorpolitakis.pesto.dictation.FieldRules
 import com.victorpolitakis.pesto.dictation.FieldState
+import kotlinx.coroutines.delay
 
 /** What the service sees right now: the editable field with focus, and the keyboard. */
 data class Snapshot(
@@ -39,6 +40,10 @@ data class KeyboardWindow(
 
 /** Reads the focused field and the keyboard from the service. Only the field with focus, never other text. */
 class FocusTracker(private val bridge: EditorBridge) {
+    /** False until [awaitWindows] has the first window list: until then the main thread must not ask for it. */
+    @Volatile var windowsReady = false
+        private set
+
     @Volatile private var cachedImePackage: String? = null
     @Volatile private var cachedImePackageAtMs: Long = Long.MIN_VALUE
 
@@ -211,7 +216,19 @@ class FocusTracker(private val bridge: EditorBridge) {
         return pkg ?: cached
     }
 
-    private fun safeWindows(service: PestoAccessibilityService): List<AccessibilityWindowInfo>? = try {
+    /**
+     * Off the main thread. Just after the service connects, Android holds `service.windows` for up
+     * to 5 s until it has a window list. On the main thread that froze Pesto (ANR).
+     */
+    suspend fun awaitWindows(service: PestoAccessibilityService) {
+        while (readWindows(service).isNullOrEmpty()) delay(WINDOWS_RETRY_MS)
+        windowsReady = true
+    }
+
+    private fun safeWindows(service: PestoAccessibilityService): List<AccessibilityWindowInfo>? =
+        if (windowsReady) readWindows(service) else null
+
+    private fun readWindows(service: PestoAccessibilityService): List<AccessibilityWindowInfo>? = try {
         service.windows
     } catch (_: IllegalStateException) {
         null
@@ -242,6 +259,7 @@ class FocusTracker(private val bridge: EditorBridge) {
 
     companion object {
         private const val IME_PKG_CACHE_TTL_MS = 10_000L
+        private const val WINDOWS_RETRY_MS = 30L
 
         /** Pure: converts an active [android.view.inputmethod.EditorInfo] into a [FieldState], or null when non-editable. */
         fun fieldFromEditorInfo(
