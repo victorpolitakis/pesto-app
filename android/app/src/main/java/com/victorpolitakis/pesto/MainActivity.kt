@@ -1,5 +1,7 @@
 package com.victorpolitakis.pesto
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,12 +14,14 @@ import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.nav.PestoNavHost
 import com.victorpolitakis.pesto.nav.SettingsSection
+import com.victorpolitakis.pesto.permissions.AccessibilityStatus
 import com.victorpolitakis.pesto.permissions.PermissionPrefs
 import com.victorpolitakis.pesto.permissions.RequirementActions
 import com.victorpolitakis.pesto.permissions.RequirementChecks
 import com.victorpolitakis.pesto.ui.theme.PestoTheme
 import com.victorpolitakis.pesto.util.PestoLog
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -39,15 +43,17 @@ class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
     private lateinit var actions: RequirementActions
+    private var askJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        logStartupDiagnosticsOnce()
         actions = RequirementActions(this, prefs, checks, log, openPairing = { vm.requestSettings(SettingsSection.BACKEND) })
         // A new overlay method changes what C3 asks for (Δ12): asked at once, not at the next open.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                settings.settings.map { it.overlayMethod }.distinctUntilChanged().drop(1).collect { askNext() }
+                settings.settings.map { it.overlayMethod }.distinctUntilChanged().drop(1).collect { launchAskNext() }
             }
         }
         setContent {
@@ -59,20 +65,78 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch { askNext() }
+        launchAskNext()
     }
 
     override fun onStop() {
         super.onStop()
+        askJob?.cancel()
+        askJob = null
         vm.onStop()
+    }
+
+    private fun launchAskNext() {
+        askJob?.cancel()
+        askJob = lifecycleScope.launch { askNext() }
     }
 
     /** The first missing requirement, never one already asked in this visit. The order is read every time. */
     private suspend fun askNext() {
+        val initialStatus = checks.accessibilityStatus()
+        if (initialStatus == AccessibilityStatus.ENABLED_NOT_CONNECTED) {
+            val resolved = checks.awaitAccessibilityRebind()
+            log.event("accessibility rebind wait status=$resolved manager=${checks.isAccessibilityListedByManager()}")
+        }
         val order = checks.order
         val missing = checks.missing(xiaomiShown = prefs.wasXiaomiShown(), paired = pairing.isPaired())
         val next = vm.flow(order).next(missing) ?: return
-        log.event("permission request=$next missing=$missing")
+        log.event(
+            "permission request=$next missing=$missing a11y=${checks.accessibilityStatus()} manager=${checks.isAccessibilityListedByManager()}",
+        )
         actions.request(next)
+    }
+
+    /** Logs why the previous process ended (force-stop, swipe, crash, OOM) once per process start. */
+    private fun logStartupDiagnosticsOnce() {
+        if (startupLogged) return
+        startupLogged = true
+        val am = getSystemService(ActivityManager::class.java)
+        val lastExit = try {
+            am?.getHistoricalProcessExitReasons(packageName, 0, 1)?.firstOrNull()
+        } catch (_: SecurityException) {
+            null
+        }
+        val exitInfo = if (lastExit != null) {
+            "last_exit=${exitReasonName(lastExit.reason)} importance=${lastExit.importance} status=${lastExit.status}"
+        } else {
+            "last_exit=none"
+        }
+        log.event(
+            "startup $exitInfo a11y=${checks.accessibilityStatus()} manager=${checks.isAccessibilityListedByManager()}",
+        )
+    }
+
+    private fun exitReasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+        ApplicationExitInfo.REASON_CRASH -> "CRASH"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INIT_FAILURE"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+        ApplicationExitInfo.REASON_OTHER -> "OTHER"
+        ApplicationExitInfo.REASON_FREEZER -> "FREEZER"
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "PACKAGE_STATE_CHANGE"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "PACKAGE_UPDATED"
+        else -> "UNKNOWN($reason)"
+    }
+
+    private companion object {
+        var startupLogged = false
     }
 }

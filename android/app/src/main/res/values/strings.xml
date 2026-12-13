@@ -240,7 +240,7 @@
     <!-- Δ12: what method 2 costs. -->
     <string name="settings_overlay_application_explained">Needs one extra permission, and Android shows a permanent notification (“Pesto is displaying over other apps”) while it is selected.</string>
     <string name="settings_xiaomi">Xiaomi</string>
-    <string name="settings_xiaomi_explained">Lock Pesto in recents, otherwise a swipe stops the service.</string>
+    <string name="settings_xiaomi_explained">Turn on Autostart, set battery to “No restrictions” and lock Pesto in recents, otherwise HyperOS stops the accessibility service.</string>
     <string name="settings_xiaomi_open">Xiaomi settings</string>
     <string name="settings_backend">Backend connection</string>
     <string name="settings_backend_url">Address</string>

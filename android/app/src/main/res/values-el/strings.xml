@@ -240,7 +240,7 @@
     <!-- Δ12: what method 2 costs. -->
     <string name="settings_overlay_application_explained">Θέλει μία άδεια παραπάνω, και το Android δείχνει μόνιμη ειδοποίηση («Το Pesto εμφανίζεται πάνω από άλλες εφαρμογές») όσο είναι επιλεγμένη.</string>
     <string name="settings_xiaomi">Xiaomi</string>
-    <string name="settings_xiaomi_explained">Κλείδωσε το Pesto στα πρόσφατα, αλλιώς ένα swipe σταματά το service.</string>
+    <string name="settings_xiaomi_explained">Ενεργοποίησε το Autostart, βάλε την μπαταρία σε «No restrictions» και κλείδωσε το Pesto στα πρόσφατα, αλλιώς το HyperOS σταματά το accessibility service.</string>
     <string name="settings_xiaomi_open">Ρυθμίσεις Xiaomi</string>
     <string name="settings_backend">Σύνδεση με τον backend</string>
     <string name="settings_backend_url">Διεύθυνση</string>
