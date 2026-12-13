@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -143,7 +145,8 @@ fun PestoNavHost(
         NavHost(
             navController,
             startDestination = Routes.Home,
-            modifier = Modifier.padding(padding),
+            // The keyboard shortens the screens; the window itself never moves (adjustResize).
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
             enterTransition = { slideIn(SlideDirection.Start) },
             exitTransition = { slideOut(SlideDirection.Start) },
             popEnterTransition = { slideIn(SlideDirection.End) },
