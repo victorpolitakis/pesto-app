@@ -13,6 +13,7 @@ import com.victorpolitakis.pesto.backend.AssistantApi
 import com.victorpolitakis.pesto.backend.BackendConfig
 import com.victorpolitakis.pesto.data.AppInfo
 import com.victorpolitakis.pesto.data.AppProfileEntity
+import com.victorpolitakis.pesto.data.AssistantChatStore
 import com.victorpolitakis.pesto.data.DAY
 import com.victorpolitakis.pesto.data.DictionaryRepository
 import com.victorpolitakis.pesto.data.HistoryRepository
@@ -23,6 +24,7 @@ import com.victorpolitakis.pesto.data.ProfilesRepository
 import com.victorpolitakis.pesto.data.SearchText
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.data.StatsRepository
+import com.victorpolitakis.pesto.data.StoredChatMessage
 import com.victorpolitakis.pesto.data.inMemoryDatabase
 import com.victorpolitakis.pesto.data.newDictation
 import com.victorpolitakis.pesto.protocol.AssistantAnswerRequest
@@ -40,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -47,6 +50,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -80,11 +84,17 @@ class AssistantViewModelTest {
     private lateinit var dictionary: DictionaryRepository
     private lateinit var profiles: ProfilesRepository
     private lateinit var tools: AssistantTools
+    private lateinit var chat: AssistantChatStore
+    private lateinit var appScope: CoroutineScope
 
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         context = ApplicationProvider.getApplicationContext()
+        File(context.filesDir, AssistantChatStore.FILE_NAME).delete()
+        chat = AssistantChatStore(context, FakeLog())
+        // Stands in for @AppScope: the turn and the saves outlive the screen. Main, like the app.
+        appScope = CoroutineScope(Dispatchers.Main)
         db = inMemoryDatabase()
         storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val clock = WallClock { NOW }
@@ -101,8 +111,10 @@ class AssistantViewModelTest {
 
     @After
     fun tearDown() {
+        appScope.cancel()
         storeScope.cancel()
         db.close()
+        File(context.filesDir, AssistantChatStore.FILE_NAME).delete()
         Dispatchers.resetMain()
     }
 
@@ -147,7 +159,7 @@ class AssistantViewModelTest {
         val log = FakeLog()
         val api = AssistantApi(http, BackendConfig("ws://127.0.0.1:8000/v1/dictate"), tokens, log)
         val pairing = PairingRepository(FakeBackendApi(), tokens, { "Test Phone" }, log)
-        return AssistantViewModel(api, tools, pairing) to requests
+        return AssistantViewModel(api, tools, pairing, chat, appScope) to requests
     }
 
     private fun jsonResp(req: Request, code: Int, body: String): Response =
@@ -582,5 +594,86 @@ class AssistantViewModelTest {
         } finally {
             collector.cancel()
         }
+    }
+
+    private suspend fun awaitSaved(size: Int): List<StoredChatMessage> = withTimeout(5_000) {
+        var saved = chat.load()
+        while (saved.size != size) {
+            delay(20)
+            saved = chat.load()
+        }
+        saved
+    }
+
+    @Test
+    fun `a saved conversation is restored with only the dictations that still exist, and ids continue`() = runBlocking {
+        history.record(newDictation("Ναι, έρχομαι αύριο", createdAt = NOW - 1_000L))
+        val existing = history.list(limit = 10).first().single().id
+        chat.save(
+            listOf(
+                StoredChatMessage(id = 5, isUser = true, text = "Τι υπαγόρευσα;"),
+                // The second id is a dictation the user deleted meanwhile: it must disappear.
+                StoredChatMessage(id = 6, isUser = false, text = "Μία υπαγόρευση.", citations = listOf(existing, 999L)),
+            ),
+        )
+
+        val (vm, _) = makeVm { req, _, _ -> jsonResp(req, 200, """{"type":"reply","reply":"Εντάξει."}""") }
+        val restored = vm.state.first { !it.loading }
+        assertEquals(listOf(5L, 6L), restored.messages.map { it.id })
+        assertEquals("Τι υπαγόρευσα;", restored.messages[0].text)
+        assertEquals(listOf(existing), restored.messages[1].citations.map { it.id })
+
+        // The next bubbles continue above the highest saved id, never reusing one (the list keys by id).
+        vm.send("Γεια", "en")
+        val after = vm.state.first { it.messages.size == 4 && !it.busy }
+        assertEquals(listOf(5L, 6L, 7L, 8L), after.messages.map { it.id })
+    }
+
+    @Test
+    fun `every change is saved and error bubbles are never saved`() = runBlocking {
+        val (vm, _) = makeVm { req, _, n ->
+            when (n) {
+                1 -> jsonResp(req, 200, """{"type":"tool_calls","plan_id":"plan_save_12345678","tools":[{"tool":"recent_history","limit":1}]}""")
+                2 -> jsonResp(req, 200, """{"type":"reply","reply":"Καμία υπαγόρευση."}""")
+                else -> jsonResp(req, 500, """{"detail":"boom"}""")
+            }
+        }
+        vm.state.first { !it.loading }
+        vm.send("Τι υπαγόρευσα;", "el")
+        vm.state.first { it.messages.size == 2 && !it.busy }
+        assertEquals(listOf(1L, 2L), awaitSaved(2).map { it.id })
+
+        // An error bubble stays on the screen; the saved conversation ends with the user's question.
+        vm.send("Και τώρα;", "el")
+        val after = vm.state.first { it.messages.size == 4 && !it.busy }
+        assertTrue(after.messages[3].isError)
+        val saved = awaitSaved(3)
+        assertEquals(listOf(1L, 2L, 3L), saved.map { it.id })
+        assertEquals("Και τώρα;", saved.last().text)
+    }
+
+    @Test
+    fun `clear chat empties the screen, deletes the saved conversation, and resets the follow-up state`() = runBlocking {
+        val (vm, requests) = makeVm { req, _, n ->
+            when (n) {
+                1 -> jsonResp(req, 200, """{"type":"tool_calls","plan_id":null,"tools":[{"tool":"stat","metric":"words","period":"all"}]}""")
+                else -> jsonResp(req, 200, """{"type":"reply","reply":"Εντάξει."}""")
+            }
+        }
+        vm.state.first { !it.loading }
+        vm.send("Πόσες λέξεις;", "el")
+        vm.state.first { it.messages.size == 2 && !it.busy }
+        assertEquals(2, awaitSaved(2).size)
+
+        vm.clearChat()
+        assertEquals(emptyList<ChatMessage>(), vm.state.first { it.messages.isEmpty() }.messages)
+        assertEquals(emptyList<StoredChatMessage>(), awaitSaved(0))
+
+        // No follow-up binds to the stat of the conversation that was cleared.
+        vm.send("Γεια", "el")
+        vm.state.first { it.messages.size == 2 && !it.busy }
+        val plan = protocolJson.decodeFromString(AssistantPlanRequest.serializer(), requests[1])
+        assertEquals(null, plan.previous)
+        assertEquals(emptyList<String>(), plan.previousQueries)
     }
 }

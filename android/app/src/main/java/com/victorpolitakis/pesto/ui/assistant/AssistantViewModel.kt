@@ -4,7 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.victorpolitakis.pesto.backend.AssistantApi
 import com.victorpolitakis.pesto.backend.AssistantResult
+import com.victorpolitakis.pesto.data.AssistantChatStore
 import com.victorpolitakis.pesto.data.PairingRepository
+import com.victorpolitakis.pesto.data.StoredChatMessage
+import com.victorpolitakis.pesto.di.AppScope
 import com.victorpolitakis.pesto.protocol.AssistantAnswerRequest
 import com.victorpolitakis.pesto.protocol.AssistantPlanRequest
 import com.victorpolitakis.pesto.protocol.AssistantReply
@@ -15,6 +18,7 @@ import com.victorpolitakis.pesto.protocol.PreviousPlanState
 import com.victorpolitakis.pesto.protocol.cleanAssistantKeywords
 import com.victorpolitakis.pesto.ui.components.DictationRowUi
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +32,7 @@ import javax.inject.Inject
 
 enum class AssistantErrorKind { NETWORK, EXPIRED, RATE_LIMITED }
 
-/** One bubble in the ephemeral Assistant session. */
+/** One bubble in the Assistant conversation. The errors live only until the screen closes. */
 data class ChatMessage(
     val id: Long,
     val isUser: Boolean,
@@ -55,10 +59,13 @@ class AssistantViewModel @Inject constructor(
     private val api: AssistantApi,
     private val tools: AssistantTools,
     pairing: PairingRepository,
+    private val chat: AssistantChatStore,
+    @AppScope private val scope: CoroutineScope,
 ) : ViewModel() {
     private val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val busy = MutableStateFlow(false)
     private val cooldown = MutableStateFlow(0)
+    private val loaded = MutableStateFlow(false)
     private var cooldownJob: Job? = null
     private var lastPlanState: PreviousPlanState? = null
     private var nextId = 1L
@@ -68,9 +75,29 @@ class AssistantViewModel @Inject constructor(
         messages,
         busy,
         cooldown,
-    ) { isPaired, list, isBusy, cd ->
-        AssistantState(paired = isPaired, messages = list, busy = isBusy, cooldownSeconds = cd, loading = false)
+        loaded,
+    ) { isPaired, list, isBusy, cd, isLoaded ->
+        AssistantState(
+            paired = isPaired,
+            messages = list,
+            busy = isBusy,
+            cooldownSeconds = cd,
+            loading = !isLoaded,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AssistantState())
+
+    init {
+        viewModelScope.launch {
+            try {
+                val saved = chat.load()
+                // A new message never reuses the id of a saved one (the screen keys the bubbles by id).
+                nextId = (saved.maxOfOrNull { it.id } ?: 0L) + 1
+                messages.value = saved.mapNotNull { it.toChatMessage() }
+            } finally {
+                loaded.value = true
+            }
+        }
+    }
 
     fun send(rawQuery: String, languageCode: String) {
         val query = AssistantTools.sanitizeSnippet(rawQuery.trim(), MAX_QUERY_CHARS)
@@ -86,7 +113,9 @@ class AssistantViewModel @Inject constructor(
         append(ChatMessage(id = userMessageId, isUser = true, text = query))
         busy.value = true
 
-        viewModelScope.launch {
+        // The app scope, not `viewModelScope`: a reply that arrives after the user left the
+        // screen is still appended and saved, and the conversation is not lost.
+        scope.launch {
             try {
                 // Only a successful tool turn leaves a state for the next question: a plain
                 // reply, an error or a fallback clears it, so a follow-up never binds to a stale tool.
@@ -102,6 +131,16 @@ class AssistantViewModel @Inject constructor(
                 busy.value = false
             }
         }
+    }
+
+    /** «Clear chat»: the whole conversation and the saved file go, and no follow-up binds to it. */
+    fun clearChat() {
+        if (busy.value) return
+        lastPlanState = null
+        cooldownJob?.cancel()
+        cooldown.value = 0
+        messages.value = emptyList()
+        scope.launch { chat.clear() }
     }
 
     /** Returns the state a follow-up may build on, or null when the turn did not end with a tool answer. */
@@ -250,6 +289,7 @@ class AssistantViewModel @Inject constructor(
         messages.update { list ->
             list.map { msg -> if (msg.id == userMessageId) msg.copy(blockedByGuard = true) else msg }
         }
+        persist()
     }
 
     private fun appendRateLimited(retryAfterS: Int) {
@@ -279,7 +319,36 @@ class AssistantViewModel @Inject constructor(
 
     private fun append(message: ChatMessage) {
         messages.update { it + message }
+        persist()
     }
+
+    /** After every change of the conversation, in the app scope: it outlives this screen. */
+    private fun persist() {
+        val saved = messages.value
+            .filterNot { it.isError }
+            .map { message ->
+                StoredChatMessage(
+                    id = message.id,
+                    isUser = message.isUser,
+                    text = message.text,
+                    navigate = message.navigate,
+                    blockedByGuard = message.blockedByGuard,
+                    // The ids only: the text stays in the History, where the user can delete it.
+                    citations = message.citations.map { it.id },
+                )
+            }
+        scope.launch { chat.save(saved) }
+    }
+
+    /** A saved bubble, with the cited dictations looked up again; a deleted one is dropped. */
+    private suspend fun StoredChatMessage.toChatMessage() = ChatMessage(
+        id = id,
+        isUser = isUser,
+        text = text,
+        navigate = navigate,
+        citations = citations.mapNotNull { tools.citationRow(it) },
+        blockedByGuard = blockedByGuard,
+    )
 
     companion object {
         const val MAX_QUERY_CHARS = 1_000
