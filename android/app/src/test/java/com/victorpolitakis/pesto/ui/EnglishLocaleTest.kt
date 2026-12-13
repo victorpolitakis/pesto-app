@@ -28,7 +28,6 @@ import com.victorpolitakis.pesto.data.Totals
 import com.victorpolitakis.pesto.nav.SettingsSection
 import com.victorpolitakis.pesto.overlay.ListeningPanel
 import com.victorpolitakis.pesto.permissions.HyperOsKillKind
-import com.victorpolitakis.pesto.permissions.HyperOsStep
 import com.victorpolitakis.pesto.permissions.Requirement
 import com.victorpolitakis.pesto.ui.analytics.AnalyticsScreen
 import com.victorpolitakis.pesto.ui.analytics.AnalyticsState
@@ -452,8 +451,6 @@ class EnglishLocaleTest {
         show {
             com.victorpolitakis.pesto.ui.xiaomi.XiaomiSetupScreen(
                 state = com.victorpolitakis.pesto.ui.xiaomi.XiaomiSetupState(
-                    stepIndex = 0,
-                    step = HyperOsStep.LOCK_SCREEN_CLEAN,
                     showFallbackDirections = true,
                     killKind = HyperOsKillKind.LOCK_SCREEN_CLEAN,
                     loading = false,
@@ -461,10 +458,14 @@ class EnglishLocaleTest {
                 actions = com.victorpolitakis.pesto.ui.xiaomi.XiaomiSetupActions(),
             )
         }
-        rule.onNodeWithTag("xiaomi_step_counter").assertTextContains("Step 1 of 3")
-        rule.onNodeWithTag("xiaomi_step_title").assertTextContains("Don’t clear memory when locked")
+        rule.onNodeWithTag("xiaomi_step_counter").assertDoesNotExist()
+        rule.onNodeWithTag("xiaomi_open_accessibility").assertTextContains("Open accessibility settings")
+        rule.onNodeWithTag("xiaomi_step_title").assertTextContains("Autostart and unrestricted battery")
         rule.onNodeWithTag("xiaomi_self_confirm_note").assertTextContains("can’t check", substring = true)
         rule.onNodeWithTag("xiaomi_kill_banner").assertTextContains("screen locked", substring = true)
+        rule.onNodeWithTag("xiaomi_recents_tip")
+            .performScrollTo()
+            .assertTextContains("If this keeps happening", substring = true)
         checks()
     }
 }

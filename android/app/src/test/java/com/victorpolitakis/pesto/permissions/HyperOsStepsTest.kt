@@ -31,24 +31,24 @@ class HyperOsStepsTest {
     }
 
     @Test
-    fun `no HyperOS step claims public API detectability`() {
-        assertEquals(
-            listOf(HyperOsStep.LOCK_SCREEN_CLEAN, HyperOsStep.AUTOSTART_BATTERY, HyperOsStep.LOCK_IN_RECENTS),
-            HyperOsStep.entries,
-        )
+    fun `only AUTOSTART_BATTERY exists and removed step ids are ignored`() {
+        assertEquals(listOf(HyperOsStep.AUTOSTART_BATTERY), HyperOsStep.entries)
         assertTrue(HyperOsStep.entries.none { it.isDetectable })
+        assertEquals(HyperOsStep.AUTOSTART_BATTERY, HyperOsStep.fromId("autostart_battery"))
+        assertNull(HyperOsStep.fromId("lock_screen_clean"))
+        assertNull(HyperOsStep.fromId("lock_in_recents"))
     }
 
     @Test
     fun `openCandidates launches first resolvable target`() {
         val launched = mutableListOf<String?>()
         val outcome = HyperOsSettingsIntents.openCandidates(
-            candidates = HyperOsSettingsIntents.candidatesFor(HyperOsStep.LOCK_SCREEN_CLEAN, pkg),
-            isResolvable = { it.action == HyperOsSettingsIntents.ACTION_POWER_SETTINGS },
+            candidates = HyperOsSettingsIntents.autostartListCandidates(pkg),
+            isResolvable = { it.action == HyperOsSettingsIntents.ACTION_OP_AUTO_START },
             launch = { launched += it.action },
         )
         assertEquals(OpenSettingsOutcome.OPENED_TARGET, outcome)
-        assertEquals(listOf(HyperOsSettingsIntents.ACTION_POWER_SETTINGS), launched)
+        assertEquals(listOf(HyperOsSettingsIntents.ACTION_OP_AUTO_START), launched)
     }
 
     @Test
@@ -56,18 +56,12 @@ class HyperOsStepsTest {
         val attempts = mutableListOf<String?>()
         val errors = mutableListOf<String?>()
         val outcome = HyperOsSettingsIntents.openCandidates(
-            candidates = HyperOsSettingsIntents.candidatesFor(HyperOsStep.LOCK_SCREEN_CLEAN, pkg),
-            isResolvable = { intent ->
-                // POWER_SETTINGS missing, POWER_BATTERY throws SecurityException, POWER_USAGE_SUMMARY throws ActivityNotFoundException,
-                // SECURITY_CENTER missing, App info succeeds.
-                intent.action != HyperOsSettingsIntents.ACTION_POWER_SETTINGS &&
-                    intent.action != HyperOsSettingsIntents.ACTION_SECURITY_CENTER
-            },
+            candidates = HyperOsSettingsIntents.autostartListCandidates(pkg),
+            isResolvable = { true },
             launch = { intent ->
                 attempts += intent.action
-                when (intent.action) {
-                    HyperOsSettingsIntents.ACTION_POWER_BATTERY -> throw SecurityException("not exported")
-                    Intent.ACTION_POWER_USAGE_SUMMARY -> throw ActivityNotFoundException("gone")
+                if (intent.action == HyperOsSettingsIntents.ACTION_OP_AUTO_START) {
+                    throw SecurityException("not exported")
                 }
             },
             onAttemptFailed = { action, _ -> errors += action },
@@ -75,22 +69,18 @@ class HyperOsStepsTest {
         assertEquals(OpenSettingsOutcome.OPENED_FALLBACK_APP_INFO, outcome)
         assertEquals(
             listOf(
-                HyperOsSettingsIntents.ACTION_POWER_BATTERY,
-                Intent.ACTION_POWER_USAGE_SUMMARY,
+                HyperOsSettingsIntents.ACTION_OP_AUTO_START,
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             ),
             attempts,
         )
-        assertEquals(
-            listOf(HyperOsSettingsIntents.ACTION_POWER_BATTERY, Intent.ACTION_POWER_USAGE_SUMMARY),
-            errors,
-        )
+        assertEquals(listOf(HyperOsSettingsIntents.ACTION_OP_AUTO_START), errors)
     }
 
     @Test
     fun `openCandidates never crashes when every candidate including fallback fails`() {
         val outcome = HyperOsSettingsIntents.openCandidates(
-            candidates = HyperOsSettingsIntents.candidatesFor(HyperOsStep.LOCK_IN_RECENTS, pkg),
+            candidates = HyperOsSettingsIntents.autostartListCandidates(pkg),
             isResolvable = { true },
             launch = { throw ActivityNotFoundException("no settings") },
         )
@@ -101,7 +91,7 @@ class HyperOsStepsTest {
     fun `AUTOSTART_BATTERY opens App info directly as its target`() {
         val launched = mutableListOf<Intent>()
         val outcome = HyperOsSettingsIntents.openCandidates(
-            candidates = HyperOsSettingsIntents.candidatesFor(HyperOsStep.AUTOSTART_BATTERY, pkg),
+            candidates = HyperOsSettingsIntents.autostartBatteryCandidates(pkg),
             isResolvable = { true },
             launch = { launched += it },
         )

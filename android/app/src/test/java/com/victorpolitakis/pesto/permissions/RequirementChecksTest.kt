@@ -133,6 +133,7 @@ class RequirementChecksTest {
             listOf(Requirement.MICROPHONE, Requirement.ACCESSIBILITY, Requirement.BATTERY, Requirement.PAIRING),
             checks.order(OverlayMethod.ACCESSIBILITY),
         )
+        assertFalse(Requirement.XIAOMI in checks.missing(xiaomiShown = false, paired = true))
     }
 
     @Test

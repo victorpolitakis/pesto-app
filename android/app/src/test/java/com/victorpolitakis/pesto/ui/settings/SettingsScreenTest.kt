@@ -89,8 +89,10 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `the Xiaomi section opens the page of C3 again`() {
+    fun `the Xiaomi section opens the page of C3 again and shows optional recents tip`() {
         show(state.copy(isXiaomi = true))
+        scrollTo("xiaomi_recents_tip")
+        rule.onNodeWithTag("xiaomi_recents_tip").assertTextContains("Αν αυτό συνεχίζει να συμβαίνει", substring = true)
         scrollTo("xiaomi_open")
         rule.onNodeWithTag("xiaomi_open").performClick()
         assertEquals(listOf("request XIAOMI"), calls)
