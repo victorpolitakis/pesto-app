@@ -146,6 +146,7 @@ class AssistantViewModelTest {
 
     private fun makeVm(
         tokens: FakeDeviceTokenStore = FakeDeviceTokenStore("tok"),
+        session: AssistantSession = AssistantSession(),
         respond: (Request, String, Int) -> Response,
     ): Pair<AssistantViewModel, MutableList<String>> {
         val requests = mutableListOf<String>()
@@ -159,7 +160,7 @@ class AssistantViewModelTest {
         val log = FakeLog()
         val api = AssistantApi(http, BackendConfig("ws://127.0.0.1:8000/v1/dictate"), tokens, log)
         val pairing = PairingRepository(FakeBackendApi(), tokens, { "Test Phone" }, log)
-        return AssistantViewModel(api, tools, pairing, chat, appScope) to requests
+        return AssistantViewModel(api, tools, pairing, chat, appScope, session) to requests
     }
 
     private fun jsonResp(req: Request, code: Int, body: String): Response =
@@ -675,5 +676,28 @@ class AssistantViewModelTest {
         val plan = protocolJson.decodeFromString(AssistantPlanRequest.serializer(), requests[1])
         assertEquals(null, plan.previous)
         assertEquals(emptyList<String>(), plan.previousQueries)
+    }
+
+    @Test
+    fun `a reply that arrives after the user left is there when they come back`() = runBlocking {
+        val session = AssistantSession()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reply = """{"type":"reply","reply":"Εντάξει."}"""
+        val (first, _) = makeVm(session = session) { req, _, _ ->
+            release.await()
+            jsonResp(req, 200, reply)
+        }
+        first.state.first { !it.loading }
+        first.send("Γεια", "el")
+
+        val (second, _) = makeVm(session = session) { req, _, _ -> jsonResp(req, 200, reply) }
+        val pending = second.state.first { !it.loading }
+        assertTrue(pending.busy)
+        assertEquals(1, pending.messages.size)
+
+        release.countDown()
+        val done = second.state.first { it.messages.size == 2 && !it.busy }
+        assertEquals("Εντάξει.", done.messages[1].text)
+        assertEquals(2, awaitSaved(2).size)
     }
 }

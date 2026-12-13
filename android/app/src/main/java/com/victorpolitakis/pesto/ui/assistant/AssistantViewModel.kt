@@ -32,7 +32,7 @@ import javax.inject.Inject
 
 enum class AssistantErrorKind { NETWORK, EXPIRED, RATE_LIMITED }
 
-/** One bubble in the Assistant conversation. The errors live only until the screen closes. */
+/** One bubble in the Assistant conversation. The errors are never saved. */
 data class ChatMessage(
     val id: Long,
     val isUser: Boolean,
@@ -61,14 +61,13 @@ class AssistantViewModel @Inject constructor(
     pairing: PairingRepository,
     private val chat: AssistantChatStore,
     @AppScope private val scope: CoroutineScope,
+    private val session: AssistantSession,
 ) : ViewModel() {
-    private val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
-    private val busy = MutableStateFlow(false)
+    private val messages = session.messages
+    private val busy = session.busy
     private val cooldown = MutableStateFlow(0)
-    private val loaded = MutableStateFlow(false)
+    private val loaded = session.loaded
     private var cooldownJob: Job? = null
-    private var lastPlanState: PreviousPlanState? = null
-    private var nextId = 1L
 
     val state: StateFlow<AssistantState> = combine(
         pairing.paired,
@@ -87,16 +86,33 @@ class AssistantViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AssistantState())
 
     init {
-        viewModelScope.launch {
-            try {
-                val saved = chat.load()
-                // A new message never reuses the id of a saved one (the screen keys the bubbles by id).
-                nextId = (saved.maxOfOrNull { it.id } ?: 0L) + 1
-                messages.value = saved.mapNotNull { it.toChatMessage() }
-            } finally {
-                loaded.value = true
-            }
+        if (loaded.value) {
+            viewModelScope.launch { dropDeletedCitations() }
+        } else {
+            scope.launch { loadSaved() }
         }
+    }
+
+    private suspend fun loadSaved() {
+        try {
+            val saved = chat.load()
+            val restored = saved.map { it.toChatMessage() }
+            if (loaded.value) return // another visit loaded it first
+            // A new message never reuses the id of a saved one (the screen keys the bubbles by id).
+            session.nextId = (saved.maxOfOrNull { it.id } ?: 0L) + 1
+            messages.value = restored
+        } finally {
+            loaded.value = true
+        }
+    }
+
+    /** The user may have deleted a cited dictation since the last visit. */
+    private suspend fun dropDeletedCitations() {
+        val cited = messages.value.flatMap { it.citations }.map { it.id }.distinct()
+        val gone = cited.filter { tools.citationRow(it) == null }.toSet()
+        if (gone.isEmpty()) return
+        messages.update { list -> list.map { m -> m.copy(citations = m.citations.filterNot { it.id in gone }) } }
+        persist()
     }
 
     fun send(rawQuery: String, languageCode: String) {
@@ -108,8 +124,8 @@ class AssistantViewModel @Inject constructor(
             .filter { it.isUser && !it.blockedByGuard && it.text.isNotBlank() }
             .takeLast(MAX_PREVIOUS_QUERIES)
             .map { AssistantTools.sanitizeSnippet(it.text, MAX_PREVIOUS_QUERY_CHARS) }
-        val previousState = lastPlanState
-        val userMessageId = nextId++
+        val previousState = session.lastPlanState
+        val userMessageId = session.nextId++
         append(ChatMessage(id = userMessageId, isUser = true, text = query))
         busy.value = true
 
@@ -119,7 +135,7 @@ class AssistantViewModel @Inject constructor(
             try {
                 // Only a successful tool turn leaves a state for the next question: a plain
                 // reply, an error or a fallback clears it, so a follow-up never binds to a stale tool.
-                lastPlanState = runTurn(
+                session.lastPlanState = runTurn(
                     userMessageId = userMessageId,
                     locale = locale,
                     query = query,
@@ -136,7 +152,7 @@ class AssistantViewModel @Inject constructor(
     /** «Clear chat»: the whole conversation and the saved file go, and no follow-up binds to it. */
     fun clearChat() {
         if (busy.value) return
-        lastPlanState = null
+        session.lastPlanState = null
         cooldownJob?.cancel()
         cooldown.value = 0
         messages.value = emptyList()
@@ -170,7 +186,7 @@ class AssistantViewModel @Inject constructor(
                     }
                     append(
                         ChatMessage(
-                            id = nextId++,
+                            id = session.nextId++,
                             isUser = false,
                             text = res.reply,
                             navigate = res.navigate,
@@ -191,7 +207,7 @@ class AssistantViewModel @Inject constructor(
                     )
                     if (firstTool.tool in LOCAL_TOOLS) {
                         val localReply = tools.formatLocalReply(firstTool, locale)
-                        append(ChatMessage(id = nextId++, isUser = false, text = localReply))
+                        append(ChatMessage(id = session.nextId++, isUser = false, text = localReply))
                         return state
                     }
                     if (res.planId.isNullOrBlank()) {
@@ -270,7 +286,7 @@ class AssistantViewModel @Inject constructor(
                     }
                     append(
                         ChatMessage(
-                            id = nextId++,
+                            id = session.nextId++,
                             isUser = false,
                             text = res.reply,
                             navigate = null,
@@ -297,7 +313,7 @@ class AssistantViewModel @Inject constructor(
         cooldown.value = waitS
         append(
             ChatMessage(
-                id = nextId++,
+                id = session.nextId++,
                 isUser = false,
                 isError = true,
                 errorKind = AssistantErrorKind.RATE_LIMITED,
@@ -314,7 +330,7 @@ class AssistantViewModel @Inject constructor(
     }
 
     private fun appendError(kind: AssistantErrorKind = AssistantErrorKind.NETWORK) {
-        append(ChatMessage(id = nextId++, isUser = false, isError = true, errorKind = kind))
+        append(ChatMessage(id = session.nextId++, isUser = false, isError = true, errorKind = kind))
     }
 
     private fun append(message: ChatMessage) {
