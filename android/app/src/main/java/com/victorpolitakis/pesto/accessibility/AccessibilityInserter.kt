@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.SurroundingText
 import android.widget.Toast
 import com.victorpolitakis.pesto.R
 import com.victorpolitakis.pesto.dictation.FieldRules
@@ -13,7 +14,9 @@ import com.victorpolitakis.pesto.insert.Inserter
 import com.victorpolitakis.pesto.insert.TextJoiner
 import com.victorpolitakis.pesto.util.PestoLog
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -38,7 +41,7 @@ class AccessibilityInserter @Inject constructor(
             (editor != null && FieldRules.inputTypeName(editor.inputType) == "password")
         if (password) return clipboard(text, "no_field_or_password")
 
-        val around = bridge.surroundingText(BEFORE, AFTER)
+        val around = readAround(BEFORE, AFTER)
         if (around != null && around.selectionEnd >= 0) {
             val all = around.text.toString()
             val end = around.selectionEnd.coerceIn(0, all.length)
@@ -51,7 +54,7 @@ class AccessibilityInserter @Inject constructor(
             }
             if (bridge.commitText(piece)) {
                 delay(VERIFY_DELAY_MS)
-                val check = bridge.surroundingText(piece.length + 20, 0)?.text?.toString()
+                val check = readAround(piece.length + 20, 0)?.text?.toString()
                 if (check != null && check.endsWith(piece)) return InsertMethod.COMMIT_TEXT
                 log.event("insert commitText not verified, falling back")
             }
@@ -69,6 +72,10 @@ class AccessibilityInserter @Inject constructor(
         }
         return clipboard(text, "insertion_failed")
     }
+
+    /** Off the main thread: a field of Pesto itself answers on it, so waiting there would time out. */
+    private suspend fun readAround(before: Int, after: Int): SurroundingText? =
+        withContext(Dispatchers.IO) { bridge.surroundingText(before, after) }
 
     private fun setText(node: AccessibilityNodeInfo, before: String, piece: String, after: String): Boolean {
         val updated = before + piece + after
