@@ -48,6 +48,33 @@ Content-Type: application/json
 - Νέο pairing με το ίδιο όνομα αντικαθιστά την παλιά συσκευή (π.χ. μετά από επανεγκατάσταση).
 - `uv run pesto-server devices`: οι συσκευές. `uv run pesto-server revoke <όνομα>`: η επόμενη σύνδεση της συσκευής απορρίπτεται, χωρίς restart.
 
+### Αυτόματη εγγραφή demo (Showcase) στο `POST /v1/pair`
+
+Όταν τρέχει η λειτουργία demo (`SHOWCASE_MODE=1` και ενεργό παράθυρο `pesto-server showcase start`), ένα demo APK μπορεί να πάρει token αυτόματα χωρίς 8-ψήφιο κωδικό, στέλνοντας `enrol_secret` (και προαιρετικά `install_id` για επανασύνδεση της ίδιας εγκατάστασης χωρίς να καταναλώνει νέα θέση):
+
+```json
+{"enrol_secret": "…", "device_name": "Pixel 8", "install_id": "a1b2…"}
+```
+
+- Το `enrol_secret` και το `code` είναι **αμοιβαία αποκλειόμενα** (δεν μπορούν να σταλούν μαζί).
+- Το body του `POST /v1/pair` περιορίζεται στα **2 KB** (`413` αν ξεπεραστεί).
+
+| Απάντηση | Πότε |
+|---|---|
+| `200` `{"token": …}` | Έγκυρο `enrol_secret` μέσα στο ενεργό παράθυρο showcase |
+| `403` `{"detail": "unauthorized"}` | Ανενεργό/ληγμένο showcase ή λάθος `enrol_secret` |
+| `403` `{"detail": "showcase_full"}` | Έχει συμπληρωθεί το όριο συσκευών (`max_devices`) |
+| `413` `{"detail": "body_too_large"}` | Request body πάνω από 2 KB |
+| `429` `{"detail": "rate_limited"}` | Υπέρβαση ρυθμού αιτημάτων εγγραφής (ανά IP με ανώτατο συνολικό όριο) |
+| `422` | Άγνωστο πεδίο, πεδίο που λείπει ή ταυτόχρονα `code` και `enrol_secret` |
+
+### Έλεγχος εγκυρότητας token: `GET /v1/auth`
+
+Επιτρέπει στην εφαρμογή να επιβεβαιώσει ότι το αποθηκευμένο token εξακολουθεί να ισχύει (π.χ. μετά από λήξη ή τερματισμό showcase).
+
+- Header: `Authorization: Bearer <token της συσκευής>`
+- Απάντηση: `200` `{"status": "ok"}` αν το token είναι έγκυρο, αλλιώς `403` `{"detail": "unauthorized"}`.
+
 ## Ροή
 
 ```
@@ -148,6 +175,8 @@ Content-Type: application/json
 | `unknown_profile` | Το `profile` δεν υπάρχει στο `backend/profiles/` | Κλείσιμο |
 | `stt_unavailable` | Δεν έγινε σύνδεση με το Soniox | Κλείσιμο. `retryable: true` |
 | `stt` | Το Soniox απέτυχε στη μέση | `final` με ό,τι γράφτηκε (αν γράφτηκε κάτι), μετά κλείσιμο. `retryable: true` |
+| `busy` | Σε λειτουργία showcase έχει συμπληρωθεί το όριο ταυτόχρονων υπαγορεύσεων | Κλείσιμο. `retryable: true` |
+| `quota_exceeded` | Σε λειτουργία showcase έχει εξαντληθεί το όριο χρήσης (ήχου/υπαγορεύσεων) της συσκευής ή του demo | Κλείσιμο. `retryable: false` |
 
 ## Όρια και χρονόμετρα (στο `backend/.env`, αν χρειαστεί αλλαγή)
 
@@ -160,6 +189,14 @@ Content-Type: application/json
 | `FINALIZE_TIMEOUT_S` | 10 | Πόσο περιμένει το `<fin>` του Soniox |
 
 Στην παύση το κινητό **δεν** στέλνει ήχο. Αν στείλει, ο backend τον πετάει.
+
+### Όρια Showcase (`SHOWCASE_MODE=1`)
+
+Όταν ο server τρέχει σε λειτουργία demo (`SHOWCASE_MODE=1`, βλ. [`docs/showcase.md`](./showcase.md)):
+
+- **Παράθυρο ισχύος & συσκευές:** το demo λήγει αυτόματα μετά το `--ttl-minutes` (προεπιλογή 240 λεπτά) και δέχεται έως `--max-devices` συσκευές (προεπιλογή 15). Με το `pesto-server showcase stop` (ή με λήξη TTL) ανακαλούνται όλα τα demo tokens.
+- **Ταυτόχρονη χρήση & ποσόστωση:** εφαρμόζονται ανώτατα όρια ταυτόχρονων συνδέσεων WebSocket (`busy`), χρονικού ορίου ανά συνεδρία (180 s συνολικός χρόνος / 120 s ήχου) και συνολικής χρήσης ανά demo συσκευή/παράθυρο (`quota_exceeded`), καθώς και rate limit στις αιτήσεις `POST /v1/pair` (`429 rate_limited`).
+- **Σελίδα εγκατάστασης & APK:** το `GET /` επιστρέφει τη δίγλωσση σελίδα εγκατάστασης (`showcase_page.py`) και το `GET /pesto.apk` σερβίρει το demo APK (μόνο όταν το showcase είναι ενεργό).
 
 ## Τι κάνει το κινητό (Φάση 2), όχι ο backend
 

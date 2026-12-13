@@ -7,7 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.victorpolitakis.pesto.data.PairingRepository
@@ -19,12 +21,15 @@ import com.victorpolitakis.pesto.permissions.HyperOsRecoveryCheck
 import com.victorpolitakis.pesto.permissions.PermissionPrefs
 import com.victorpolitakis.pesto.permissions.RequirementActions
 import com.victorpolitakis.pesto.permissions.RequirementChecks
+import com.victorpolitakis.pesto.ui.intro.IntroScreen
 import com.victorpolitakis.pesto.ui.theme.PestoTheme
 import com.victorpolitakis.pesto.util.PestoLog
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -51,6 +56,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         logStartupDiagnosticsOnce()
+        vm.startIntroIfNeeded()
         actions = RequirementActions(
             this,
             prefs,
@@ -59,28 +65,39 @@ class MainActivity : ComponentActivity() {
             openPairing = { vm.requestSettings(SettingsSection.BACKEND) },
             openXiaomi = { vm.requestXiaomiSetup() },
         )
-        // A new overlay method changes what C3 asks for (Δ12): asked at once, not at the next open.
+        // Gate C3 prompts on intro completion and RESUMED state; also react immediately to overlay method changes (Δ12).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                settings.settings.map { it.overlayMethod }.distinctUntilChanged().drop(1).collect { launchAskNext() }
+                launch {
+                    vm.introVisible.filter { !it }.first()
+                    if (pairing.isShowcase) {
+                        launch { pairing.retryShowcaseEnrolmentIfNeeded() }
+                    }
+                    launchAskNext()
+                }
+                launch {
+                    settings.settings.map { it.overlayMethod }.distinctUntilChanged().drop(1).collect {
+                        if (!vm.introVisible.value) launchAskNext()
+                    }
+                }
             }
         }
         setContent {
             PestoTheme {
-                PestoNavHost(
-                    openSettings = vm.openSettings,
-                    onRequest = actions::request,
-                    openXiaomiSetup = vm.openXiaomiSetup,
-                    onXiaomiSetupActiveChanged = { active -> if (vm.syncXiaomiSetupActive(active)) launchAskNext() },
-                    onXiaomiSetupFinished = ::launchAskNext,
-                )
+                val showIntro by vm.introVisible.collectAsStateWithLifecycle()
+                if (showIntro) {
+                    IntroScreen()
+                } else {
+                    PestoNavHost(
+                        openSettings = vm.openSettings,
+                        onRequest = actions::request,
+                        openXiaomiSetup = vm.openXiaomiSetup,
+                        onXiaomiSetupActiveChanged = { active -> if (vm.syncXiaomiSetupActive(active)) launchAskNext() },
+                        onXiaomiSetupFinished = ::launchAskNext,
+                    )
+                }
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        launchAskNext()
     }
 
     override fun onStop() {
@@ -107,7 +124,10 @@ class MainActivity : ComponentActivity() {
         }
         hyperOsRecovery.evaluate(status)
         val order = checks.order
-        val missing = checks.missing(xiaomiShown = prefs.isXiaomiSetupDone(), paired = pairing.isPaired())
+        val missing = checks.missing(
+            xiaomiShown = prefs.isXiaomiSetupDone(),
+            paired = pairing.isPaired() || pairing.isShowcase,
+        )
         val next = vm.flow(order).next(missing) ?: return
         log.event(
             "permission request=$next missing=$missing a11y=${checks.accessibilityStatus()} manager=${checks.isAccessibilityListedByManager()}",

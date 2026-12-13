@@ -46,6 +46,7 @@ class SessionLimits:
     keepalive_interval_s: float = 10.0
     finalize_timeout_s: float = 10.0
     tick_s: float = 0.25
+    max_wall_s: float | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> SessionLimits:
@@ -98,6 +99,10 @@ class DictationSession:
         self._last_text_at = clock()
         self._fin = asyncio.Event()
         self._stt_error: SttError | None = None
+
+    @property
+    def audio_bytes(self) -> int:
+        return self._audio_bytes
 
     async def run(self, inbox: asyncio.Queue[InboxItem]) -> None:
         start = self._start
@@ -156,7 +161,8 @@ class DictationSession:
         limits = self._limits
         paused_at: float | None = None
         last_keepalive = 0.0
-        self._last_text_at = self._clock()
+        started_wall = self._clock()
+        self._last_text_at = started_wall
         try:
             while True:
                 if self._stt_error:
@@ -183,6 +189,11 @@ class DictationSession:
                 elif item is None or isinstance(item, Cancel):
                     return None
 
+                if (
+                    limits.max_wall_s is not None
+                    and now - started_wall >= limits.max_wall_s
+                ):
+                    return "max_duration"
                 if self._audio_bytes / BYTES_PER_SECOND >= limits.max_audio_s:
                     return "max_duration"
                 if paused_at is not None:

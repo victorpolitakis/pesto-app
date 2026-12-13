@@ -86,9 +86,23 @@ data class Final(
 @SerialName("error")
 data class Error(val code: String, val message: String, val retryable: Boolean) : ServerMessage
 
-/** POST /v1/pair (Δ24): the one-time code of `pesto-server pair`, and a name for this phone. */
+/** POST /v1/pair (Δ24): the one-time code of `pesto-server pair`, or showcase enrolment, and a name for this phone. */
 @Serializable
-data class PairRequest(val code: String, @SerialName("device_name") val deviceName: String)
+data class PairRequest(
+    val code: String? = null,
+    @SerialName("enrol_secret") val enrolSecret: String? = null,
+    @SerialName("device_name") val deviceName: String,
+    @SerialName("install_id") val installId: String? = null,
+) {
+    constructor(code: String, deviceName: String) : this(
+        code = code,
+        enrolSecret = null,
+        deviceName = deviceName,
+        installId = null,
+    )
+
+    override fun toString() = "PairRequest(deviceName=$deviceName, showcase=${enrolSecret != null})"
+}
 
 /** The token of this phone. Never logged, never in the APK. */
 @Serializable

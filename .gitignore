@@ -20,6 +20,7 @@ backend/data/
 
 #android
 android/local.properties
+android/showcase.properties
 build/
 .gradle/
 .kotlin/

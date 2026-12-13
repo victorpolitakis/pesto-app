@@ -2,6 +2,7 @@ package com.victorpolitakis.pesto
 
 import com.victorpolitakis.pesto.audio.AudioCapture
 import com.victorpolitakis.pesto.audio.AudioFrame
+import com.victorpolitakis.pesto.backend.AuthCheck
 import com.victorpolitakis.pesto.backend.BackendApi
 import com.victorpolitakis.pesto.backend.BackendClient
 import com.victorpolitakis.pesto.backend.BackendConnection
@@ -91,7 +92,10 @@ class FakeBackendClient : BackendClient {
 }
 
 /** The device token in memory only (the real one is in the Android Keystore). */
-class FakeDeviceTokenStore(token: String? = "device-token") : DeviceTokenStore {
+class FakeDeviceTokenStore(
+    token: String? = "device-token",
+    private val id: String = "test-install-id",
+) : DeviceTokenStore {
     private val token = MutableStateFlow(token)
 
     override fun current(): String? = token.value
@@ -107,17 +111,40 @@ class FakeDeviceTokenStore(token: String? = "device-token") : DeviceTokenStore {
     override suspend fun clear() {
         token.value = null
     }
+
+    override suspend fun installId(): String = id
 }
 
-class FakeBackendApi(var result: PairResult = PairResult.Paired("new-token"), var answers: Boolean = true) : BackendApi {
+class FakeBackendApi(
+    var result: PairResult = PairResult.Paired("new-token"),
+    var answers: Boolean = true,
+    var authCheck: AuthCheck = AuthCheck.VALID,
+    var enrolResult: PairResult = PairResult.Paired("showcase-token"),
+) : BackendApi {
     /** Code and device name of every pairing. */
     val pairs = mutableListOf<Pair<String, String>>()
+
+    /** Secret, device name and install id of every showcase enrolment. */
+    val enrols = mutableListOf<Triple<String, String, String>>()
+
+    /** Tokens checked via checkAuth. */
+    val authChecks = mutableListOf<String>()
 
     override suspend fun health(): Boolean = answers
 
     override suspend fun pair(code: String, deviceName: String): PairResult {
         pairs += code to deviceName
         return result
+    }
+
+    override suspend fun checkAuth(token: String): AuthCheck {
+        authChecks += token
+        return authCheck
+    }
+
+    override suspend fun enrolShowcase(secret: String, deviceName: String, installId: String): PairResult {
+        enrols += Triple(secret, deviceName, installId)
+        return enrolResult
     }
 }
 

@@ -51,9 +51,10 @@ sealed interface AssistantResult {
 @Singleton
 class AssistantApi @Inject constructor(
     http: OkHttpClient,
-    config: BackendConfig,
+    private val config: BackendConfig,
     private val tokens: DeviceTokenStore,
     private val log: PestoLog,
+    private val enroller: ShowcaseEnroller = ShowcaseEnroller { false },
 ) {
     private val http = http.newBuilder()
         .followRedirects(false)
@@ -64,7 +65,22 @@ class AssistantApi @Inject constructor(
     private val endpoint = httpUrl(config.url).resolve("assistant")!!
 
     suspend fun send(request: AssistantRequest): AssistantResult = withContext(Dispatchers.IO) {
-        val token = tokens.current() ?: return@withContext AssistantResult.Unauthorized
+        var token = tokens.current()
+        var allowRetry = config.isShowcase
+        if (token == null) {
+            if (!config.isShowcase) return@withContext AssistantResult.Unauthorized
+            enroller.ensureEnrolled()
+            token = tokens.current() ?: return@withContext AssistantResult.Failed("no_server")
+            allowRetry = false
+        }
+        sendWithToken(request, token, allowRetry)
+    }
+
+    private suspend fun sendWithToken(
+        request: AssistantRequest,
+        token: String,
+        allowRetry: Boolean,
+    ): AssistantResult {
         val body = encodeAssistant(request).toRequestBody(JSON)
         val httpRequest = Request.Builder()
             .url(endpoint)
@@ -72,51 +88,59 @@ class AssistantApi @Inject constructor(
             .post(body)
             .build()
         val call = http.newCall(httpRequest)
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+        val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
-        try {
+        val retryAfter403 = try {
             call.execute().use { response ->
                 when (response.code) {
                     200 -> {
                         val raw = readBoundedBody(response.body) ?: run {
                             log.event("assistant failed response_too_large")
-                            return@use AssistantResult.Failed("response_too_large")
+                            return AssistantResult.Failed("response_too_large")
                         }
-                        AssistantResult.Ok(decodeAssistant(raw))
+                        return AssistantResult.Ok(decodeAssistant(raw))
                     }
                     403 -> {
                         tokens.clear()
                         log.event("assistant unauthorized: token cleared")
-                        AssistantResult.Unauthorized
+                        allowRetry
                     }
                     409 -> {
                         log.event("assistant conflict http:409")
-                        AssistantResult.Conflict
+                        return AssistantResult.Conflict
                     }
                     429, 503 -> {
                         val raw = readBoundedBody(response.body).orEmpty()
                         val defaultWait = if (response.code == 429) 10 else 3
                         val retryAfter = parseRetryAfter(response.header("Retry-After"), raw, defaultWait)
                         log.event("assistant rate_limited http:${response.code} retry_after_s=$retryAfter")
-                        AssistantResult.RateLimited(retryAfter)
+                        return AssistantResult.RateLimited(retryAfter)
                     }
                     else -> {
                         log.event("assistant failed http:${response.code}")
-                        AssistantResult.Failed("http:${response.code}")
+                        return AssistantResult.Failed("http:${response.code}")
                     }
                 }
             }
         } catch (e: IOException) {
-            if (!coroutineContext.isActive) throw CancellationException("assistant call cancelled", e)
+            if (!kotlin.coroutines.coroutineContext.isActive) throw CancellationException("assistant call cancelled", e)
             log.event("assistant failed ${e.javaClass.simpleName}")
-            AssistantResult.Failed(e.javaClass.simpleName)
+            return AssistantResult.Failed(e.javaClass.simpleName)
         } catch (e: SerializationException) {
             log.event("assistant failed bad_response")
-            AssistantResult.Failed("bad_response")
+            return AssistantResult.Failed("bad_response")
         } finally {
             cancelHandle?.dispose()
         }
+
+        if (retryAfter403 && enroller.ensureEnrolled()) {
+            val freshToken = tokens.current()
+            if (freshToken != null) {
+                return sendWithToken(request, freshToken, allowRetry = false)
+            }
+        }
+        return AssistantResult.Unauthorized
     }
 
     private fun readBoundedBody(body: ResponseBody): String? {

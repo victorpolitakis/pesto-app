@@ -84,10 +84,30 @@ client_message = TypeAdapter(ClientMessage)
 
 
 class PairRequest(_ClientMessage):
-    """POST /v1/pair: the code of `pesto-server pair` and a name for the device."""
+    """POST /v1/pair: a one-time pairing code or a showcase enrolment secret."""
 
-    code: str = Field(max_length=32)
+    code: str | None = Field(default=None, max_length=32)
+    enrol_secret: str | None = Field(default=None, max_length=128)
     device_name: str = Field(max_length=100)
+    install_id: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _check_credentials(self) -> PairRequest:
+        if (self.code is None) == (self.enrol_secret is None):
+            raise ValueError("exactly one of code or enrol_secret must be provided")
+        if self.install_id is not None:
+            if self.enrol_secret is None:
+                raise ValueError("install_id is only allowed with enrol_secret")
+            cleaned = self.install_id.strip()
+            if not cleaned:
+                self.install_id = None
+            else:
+                if not all(c.isascii() and (c.isalnum() or c in "-_") for c in cleaned):
+                    raise ValueError(
+                        "install_id may contain only ASCII letters, digits, '-' and '_'"
+                    )
+                self.install_id = cleaned
+        return self
 
 
 class PairResponse(BaseModel):

@@ -8,7 +8,7 @@ import org.junit.Test
 class MainViewModelTest {
     @Test
     fun `requestXiaomiSetup stays active until NavHost opens XiaomiSetup, then clears cleanly`() {
-        val vm = MainViewModel(SavedStateHandle())
+        val vm = MainViewModel(checkHost = {}, savedStateHandle = SavedStateHandle())
         assertFalse(vm.isXiaomiSetupActive)
 
         vm.requestXiaomiSetup()
@@ -28,7 +28,7 @@ class MainViewModelTest {
 
     @Test
     fun `stale xiaomi_setup_active restored after process death is cleared when NavHost starts elsewhere`() {
-        val vm = MainViewModel(SavedStateHandle(mapOf("xiaomi_setup_active" to true)))
+        val vm = MainViewModel(checkHost = {}, savedStateHandle = SavedStateHandle(mapOf("xiaomi_setup_active" to true)))
         assertTrue(vm.isXiaomiSetupActive)
 
         val clearedStale = vm.syncXiaomiSetupActive(false)
@@ -38,7 +38,7 @@ class MainViewModelTest {
 
     @Test
     fun `restored xiaomi_setup_active is preserved when NavHost actually restores XiaomiSetup`() {
-        val vm = MainViewModel(SavedStateHandle(mapOf("xiaomi_setup_active" to true)))
+        val vm = MainViewModel(checkHost = {}, savedStateHandle = SavedStateHandle(mapOf("xiaomi_setup_active" to true)))
 
         assertFalse(vm.syncXiaomiSetupActive(true))
         assertTrue(vm.isXiaomiSetupActive)
