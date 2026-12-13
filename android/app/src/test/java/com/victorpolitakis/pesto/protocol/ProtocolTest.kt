@@ -113,10 +113,17 @@ class ProtocolTest {
         assertEquals(
             AssistantReply(
                 reply = "Την Πέμπτη έστειλες στο Gmail ότι το meeting πάει στις 10:00.",
-                navigate = NavigationTarget(AssistantDestination.HISTORY),
+                navigate = null,
                 relevant = listOf(0),
             ),
             decodeAssistant(example("reply").toString()),
+        )
+        assertEquals(
+            AssistantReply(
+                reply = "Ανοίγω το Ιστορικό.",
+                navigate = NavigationTarget(AssistantDestination.HISTORY),
+            ),
+            decodeAssistant("""{"type":"reply","reply":"Ανοίγω το Ιστορικό.","navigate":{"destination":"HISTORY"}}"""),
         )
     }
 

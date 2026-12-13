@@ -179,22 +179,23 @@ Content-Type: application/json
    - άμεση απάντηση (`reply` ≤300 χαρακτήρες + προαιρετικό `navigate` enum),
    - **τοπικό action-selector** (`stat` ή `get_profiles`, με `plan_id: null`), που απαντιέται **100% τοπικά στο κινητό** από έτοιμα templates χωρίς δεύτερη κλήση LLM, είτε
    - **έως 3** read-only εργαλεία αναζήτησης (`search_history`, `recent_history`, `search_dictionary`) δεμένα με `plan_id` μίας χρήσης (TTL **60 s**).
-2. **Βήμα `answer` (μόνο όταν εκδόθηκε `plan_id`):** εξαργυρώνει μία φορά το `plan_id` για την ίδια συσκευή και το ίδιο `query`, διαβάζει τα datamarked αποσπάσματα (`<tool_results>`, XML-escaped attributes συμπεριλαμβανομένων των εισαγωγικών) και επιστρέφει `reply` (≤300 χαρακτήρες) και τα `0-based` indices των σχετικών αποσπασμάτων (`relevant`: `0..2`), χωρίς εργαλεία και χωρίς `navigate`.
+2. **Βήμα `answer` (μόνο όταν εκδόθηκε `plan_id`):** εξαργυρώνει μία φορά το `plan_id` για την ίδια συσκευή, το ίδιο `query` και το ίδιο `locale`, διαβάζει τα datamarked αποσπάσματα (`<tool_results>`, XML-escaped attributes συμπεριλαμβανομένων των εισαγωγικών) και επιστρέφει `reply` (≤300 χαρακτήρες) και τα `0-based` indices των σχετικών αποσπασμάτων (`relevant`: `0..2`), χωρίς εργαλεία και χωρίς `navigate`.
 
 ### Τι φεύγει από το κινητό
 
 - **Ποτέ δεν φεύγουν:** πλήρη κείμενα υπαγορεύσεων, database IDs, πλήρες Λεξικό, αριθμητικά στατιστικά (`Totals`), ή ονόματα εφαρμογών από τα στατιστικά (`top_app`) και τις αναθέσεις προφίλ (`get_profiles`).
 - **Στο `plan`:** μόνο το `query` (≤1.000 χαρακτήρες), έως 2 προηγούμενα `previous_queries` του χρήστη (≤300 χαρακτήρες), και το δομημένο `previous` (`tool`, `keywords`, `metric`, `period`).
-- **Στο `answer` (μόνο σε αναζήτηση Ιστορικού/Λεξικού):** συνολικά **έως 3 αποσπάσματα** (`history_matches` + `recent_history` μαζί) των **≤160 χαρακτήρων** το καθένα (με καθαρισμό μεμονωμένων UTF-16 surrogates και κόψιμο σε όριο code point), ή **έως 5 όροι** του Λεξικού που ταιριάζουν στα `keywords`.
+- **Στο `answer` (μόνο σε αναζήτηση Ιστορικού/Λεξικού):** συνολικά **έως 3 αποσπάσματα** (`history_matches` + `recent_history` μαζί) των **≤160 χαρακτήρων** το καθένα (με καθαρισμό μεμονωμένων UTF-16 surrogates και κόψιμο σε όριο code point), και/ή **έως 5 όροι** του Λεξικού που ταιριάζουν στα `keywords`.
 - **Logs (`backend/logs/metrics.jsonl`):** καταγράφονται αποκλειστικά αριθμοί και κωδικοί κατάστασης (χρόνος, tokens, πλήθος εργαλείων/citations), ποτέ κείμενο ερωτήσεων, αποσπασμάτων ή απαντήσεων.
 
 | Απάντηση | Πότε |
 |---|---|
 | `200` | `reply` ή `tool_calls` |
+| `400` `{"detail": "invalid_content_length"}` | Μη έγκυρο ή αρνητικό `Content-Length` |
 | `403` `{"detail": "unauthorized"}` | Λείπει/λάθος/ανακληθέν `Bearer` token (ελέγχεται πριν από το body) |
-| `409` `{"detail": "invalid_or_expired_plan"}` | Άγνωστο, ληγμένο (>60 s), ξαναχρησιμοποιημένο ή ξένης συσκευής `plan_id` |
+| `409` `{"detail": "invalid_or_expired_plan"}` | Άγνωστο, ληγμένο (>60 s), ξαναχρησιμοποιημένο ή ξένης συσκευής/`query`/`locale` `plan_id` |
 | `413` `{"detail": "body_too_large"}` | Request body πάνω από 16 KB (`Content-Length` ή streaming) |
-| `422` | Άγνωστο/μη έγκυρο πεδίο, >3 συνολικά snippets, ή `tool_results` εκτός του `plan_id` |
+| `422` | Μη έγκυρο UTF-8/JSON, άγνωστο/μη έγκυρο πεδίο, >3 συνολικά snippets, ή `tool_results` εκτός του `plan_id` |
 | `429` `{"detail": "rate_limited", "retry_after_s": …}` | Υπέρβαση ορίου συσκευής στο `plan` (`6/λεπτό`, `60/ώρα`, `200/ημέρα`, με `Retry-After`) |
 | `503` `{"detail": "busy", "retry_after_s": 3}` | Κορεσμός ταυτόχρονων κλήσεων Haiku (`Semaphore(2)`, με `Retry-After`). Στο `answer` το `plan_id` **δεν καταναλώνεται**: το κινητό ξαναστέλνει το ίδιο αίτημα μία φορά |
 
@@ -225,6 +226,7 @@ Content-Type: application/json
 ```json
 {"type": "reply",
  "reply": "Την Πέμπτη έστειλες στο Gmail ότι το meeting πάει στις 10:00.",
- "navigate": {"destination": "HISTORY"},
- "relevant": [0]}
+ "navigate": null,
+ "relevant": [0],
+ "fallback_reason": null}
 ```
