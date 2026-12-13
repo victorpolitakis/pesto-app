@@ -357,6 +357,48 @@ class PestoAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Reopening the keyboard in the same field sends no startInput, and the window event comes when
+     * the keyboard is already up. So while the field keeps the focus with the keyboard closed, the
+     * button is attached again every [EARLY_REATTACH_SLOW_STEP_MS], ready for the keyboard's new surface.
+     */
+    private fun ensureStandbyPulse(reason: String, field: FieldState?, orientation: Int, overlay: OverlayController) {
+        val winId = attachment.attachedWindowId ?: return
+        if (earlyAttachPulse != null || !overlay.isWindowAttached) return
+        val fieldAllowed = field != null &&
+            FieldRules.hiddenReason(field, keyboardVisible = true, dictating = false) == null
+        val ready = attachment.shouldKeepEarlyPulseOnHidden(
+            reason = reason,
+            fieldAllowed = fieldAllowed,
+            orientation = orientation,
+            panelVisible = overlay.panelVisible,
+            surfacePrepared = overlay.hasPreparedAttachedSurface,
+        )
+        if (ready) startStandbyPulse(winId)
+    }
+
+    private fun startStandbyPulse(winId: Int) {
+        cancelEarlyReattachPulse()
+        log.button("standby winId=$winId")
+        val startedAt = SystemClock.uptimeMillis()
+        val pulse = object : Runnable {
+            override fun run() {
+                val ov = overlay
+                val stillReady = ov != null && attachment.lastAllowedStartInput && !ov.panelVisible &&
+                    ov.isWindowAttached && !attachment.keyboardVisible &&
+                    resources.configuration.orientation == attachment.attachedOrientation
+                if (!stillReady || SystemClock.uptimeMillis() - startedAt > STANDBY_MAX_MS) {
+                    earlyAttachPulse = null
+                    return
+                }
+                ov.reattachAttachedOverlay(winId, visible = true, reason = "standby")
+                main.postDelayed(this, EARLY_REATTACH_SLOW_STEP_MS)
+            }
+        }
+        earlyAttachPulse = pulse
+        pulse.run()
+    }
+
     private fun startEarlyAttachPulse(preferredWinId: Int?, reason: String) {
         cancelEarlyReattachPulse()
         log.button("early_reattach_start winId=$preferredWinId reason=$reason")
@@ -375,8 +417,9 @@ class PestoAccessibilityService : AccessibilityService() {
                 if (orientation != attachment.attachedOrientation) return
                 val elapsed = SystemClock.uptimeMillis() - startedAt
                 if (elapsed > EARLY_REATTACH_MAX_MS) {
-                    ov.setAttachedButtonVisible(false)
                     earlyAttachPulse = null
+                    val winId = attachment.attachedWindowId
+                    if (winId != null && ov.isWindowAttached) startStandbyPulse(winId) else ov.setAttachedButtonVisible(false)
                     return
                 }
                 val liveWinId = tracker?.findImeWindowIdFast(this@PestoAccessibilityService)
@@ -471,6 +514,7 @@ class PestoAccessibilityService : AccessibilityService() {
             val reason = FieldRules.hiddenReason(field, keyboardVisible = false, dictating = overlay.panelVisible)
                 ?: "no_ime"
             applyHidden(reason, imeTop = null, keyboardVisible = false, field = field, orientation = orientation, overlay = overlay)
+            ensureStandbyPulse(reason, field, orientation, overlay)
             return
         }
 
@@ -884,6 +928,7 @@ class PestoAccessibilityService : AccessibilityService() {
         private const val EARLY_REATTACH_FAST_MS = 350L
         private const val EARLY_REATTACH_MED_MS = 1_200L
         private const val EARLY_REATTACH_MAX_MS = 3_500L
+        private const val STANDBY_MAX_MS = 120_000L
         private const val EARLY_REATTACH_FAST_STEP_MS = 8L
         private const val EARLY_REATTACH_MED_STEP_MS = 16L
         private const val EARLY_REATTACH_SLOW_STEP_MS = 32L
