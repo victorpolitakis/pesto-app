@@ -10,6 +10,7 @@ import com.victorpolitakis.pesto.permissions.PermissionFlow
 import com.victorpolitakis.pesto.permissions.Requirement
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,7 @@ class MainViewModel internal constructor(
     private val wait: suspend (Long) -> Unit = ::delay,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val waitForHost: suspend () -> Boolean = { true },
+    private val homeReady: CompletableDeferred<Unit> = CompletableDeferred(Unit),
 ) : ViewModel() {
     @Inject
     constructor(pairing: PairingRepository, savedStateHandle: SavedStateHandle) : this(
@@ -42,6 +44,7 @@ class MainViewModel internal constructor(
         },
         savedStateHandle = savedStateHandle,
         waitForHost = { pairing.isShowcase && !pairing.isPaired() },
+        homeReady = CompletableDeferred(),
     )
 
     private var flow: PermissionFlow? = null
@@ -82,6 +85,8 @@ class MainViewModel internal constructor(
             }
             // Only a first launch has something to wait for; later the host is checked behind the app.
             if (waitForHost()) withTimeoutOrNull(maxIntroMs) { check.join() } ?: check.cancel()
+            // Home loads behind the intro, so it appears complete.
+            withTimeoutOrNull(maxIntroMs - (clock() - startedAt)) { homeReady.await() }
             val remaining = minIntroMs - (clock() - startedAt)
             if (remaining > 0L) wait(remaining)
             _introVisible.value = false
@@ -90,6 +95,11 @@ class MainViewModel internal constructor(
 
     fun requestSettings(section: SettingsSection) {
         settingsRequests.trySend(section)
+    }
+
+    /** Home has its numbers and lists: the intro may go. */
+    fun onHomeReady() {
+        homeReady.complete(Unit)
     }
 
     fun requestXiaomiSetup() {

@@ -30,10 +30,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,9 +87,14 @@ fun HomeRoute(
     onOpenHistory: () -> Unit,
     onOpenDictation: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onReady: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val currentOnReady by rememberUpdatedState(onReady)
+    LaunchedEffect(state.loading) {
+        if (!state.loading) currentOnReady()
+    }
     HomeScreen(
         state,
         onOpenSettings = onOpenSettings,

@@ -12,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -26,6 +28,12 @@ fun IntroScreen(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .background(colorResource(R.color.ic_launcher_background))
+            // The app is already behind it: a tap must not reach a button that cannot be seen.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            }
             .testTag("screen_intro"),
         contentAlignment = Alignment.Center,
     ) {

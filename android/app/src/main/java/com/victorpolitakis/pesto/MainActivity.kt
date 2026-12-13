@@ -7,6 +7,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -16,6 +22,7 @@ import com.victorpolitakis.pesto.accessibility.ReconnectJobService
 import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.nav.PestoNavHost
+import com.victorpolitakis.pesto.nav.PreloadScreens
 import com.victorpolitakis.pesto.nav.SettingsSection
 import com.victorpolitakis.pesto.permissions.AccessibilityStatus
 import com.victorpolitakis.pesto.permissions.HyperOsRecoveryCheck
@@ -86,16 +93,27 @@ class MainActivity : ComponentActivity() {
         setContent {
             PestoTheme {
                 val showIntro by vm.introVisible.collectAsStateWithLifecycle()
-                if (showIntro) {
-                    IntroScreen()
-                } else {
-                    PestoNavHost(
-                        openSettings = vm.openSettings,
-                        onRequest = actions::request,
-                        openXiaomiSetup = vm.openXiaomiSetup,
-                        onXiaomiSetupActiveChanged = { active -> if (vm.syncXiaomiSetupActive(active)) launchAskNext() },
-                        onXiaomiSetupFinished = ::launchAskNext,
-                    )
+                // The app is composed and loads behind the intro, one frame later so the intro is not held back.
+                var introDrawn by remember { mutableStateOf(!showIntro) }
+                LaunchedEffect(Unit) {
+                    withFrameNanos {}
+                    introDrawn = true
+                }
+                Box {
+                    if (introDrawn) {
+                        PreloadScreens()
+                        PestoNavHost(
+                            openSettings = vm.openSettings,
+                            onRequest = actions::request,
+                            openXiaomiSetup = vm.openXiaomiSetup,
+                            onXiaomiSetupActiveChanged = { active ->
+                                if (vm.syncXiaomiSetupActive(active) && !vm.introVisible.value) launchAskNext()
+                            },
+                            onXiaomiSetupFinished = ::launchAskNext,
+                            onHomeReady = vm::onHomeReady,
+                        )
+                    }
+                    if (showIntro) IntroScreen()
                 }
             }
         }
