@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -29,11 +30,18 @@ class OverlayOwners : LifecycleOwner, SavedStateRegistryOwner {
         registry.currentState = Lifecycle.State.RESUMED
     }
 
-    /** A ComposeView ready to be added to a window. Call [View.disposeOverlay] when removing it. */
+    /** A ComposeView ready to be added to a window. Call [View.disposeOverlay] when retiring it. */
     fun composeView(context: Context, content: @Composable () -> Unit) = ComposeView(context).apply {
         setViewTreeLifecycleOwner(this@OverlayOwners)
         setViewTreeSavedStateRegistryOwner(this@OverlayOwners)
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@OverlayOwners))
         setContent(content)
+    }
+
+    fun destroy() {
+        if (registry.currentState != Lifecycle.State.DESTROYED) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
     }
 }
 
