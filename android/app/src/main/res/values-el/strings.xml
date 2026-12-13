@@ -3,6 +3,8 @@
     <string name="app_name">Pesto</string>
 
     <string name="service_label">Pesto</string>
+    <string name="keep_alive_channel">Κουμπί υπαγόρευσης</string>
+    <string name="keep_alive_title">Το Pesto είναι έτοιμο για υπαγόρευση</string>
     <string name="service_description">Το Pesto δείχνει ένα κουμπί μικροφώνου πάνω στο keyboard σου και γράφει στο πεδίο ό,τι υπαγορεύεις. Διαβάζει μόνο το πεδίο που έχει focus. Δεν εμφανίζεται σε πεδία κωδικού.</string>
 
     <!-- Listening panel. TODO(phase 6): texts and look of the states are improved with the design. -->

@@ -3,6 +3,8 @@
     <string name="app_name">Pesto</string>
 
     <string name="service_label">Pesto</string>
+    <string name="keep_alive_channel">Dictation button</string>
+    <string name="keep_alive_title">Pesto is ready for dictation</string>
     <string name="service_description">Pesto shows a microphone button on your keyboard and types whatever you dictate into the field. It only reads the field that has focus. It does not appear in password fields.</string>
 
     <!-- Listening panel. TODO(phase 6): texts and look of the states are improved with the design. -->

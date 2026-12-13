@@ -91,7 +91,7 @@ class PestoAccessibilityService : AccessibilityService() {
             onButtonTap = ::onButtonTap,
             onPanelClosed = { scheduler.request(UpdateUrgency.IMMEDIATE) },
         ).also { it.prepareButton() }
-        log.event("service connected")
+        log.event("service connected foreground=${KeepAliveNotification.start(this)}")
         scheduler.request(UpdateUrgency.IMMEDIATE)
     }
 
