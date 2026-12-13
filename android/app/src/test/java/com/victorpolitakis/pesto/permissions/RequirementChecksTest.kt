@@ -18,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowBuild
 
 /** The order of C3: the overlay permission only with method 2 (Δ12), the pairing last (Δ24), and accessibility status. */
 @RunWith(AndroidJUnit4::class)
@@ -121,5 +122,29 @@ class RequirementChecksTest {
         val result = RequirementChecks.awaitRebind(status, connected, timeoutMs = 600L)
         assertEquals(AccessibilityStatus.DISABLED, result)
         assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `non-Xiaomi phones are unaffected and omit XIAOMI from the order`() {
+        ShadowBuild.setManufacturer("Google")
+        ShadowBuild.setBrand("google")
+        assertFalse(checks.isXiaomi)
+        assertEquals(
+            listOf(Requirement.MICROPHONE, Requirement.ACCESSIBILITY, Requirement.BATTERY, Requirement.PAIRING),
+            checks.order(OverlayMethod.ACCESSIBILITY),
+        )
+    }
+
+    @Test
+    fun `Xiaomi-family phones place XIAOMI right before ACCESSIBILITY`() {
+        ShadowBuild.setManufacturer("Xiaomi")
+        ShadowBuild.setBrand("POCO")
+        assertTrue(checks.isXiaomi)
+        assertEquals(
+            listOf(Requirement.MICROPHONE, Requirement.XIAOMI, Requirement.ACCESSIBILITY, Requirement.BATTERY, Requirement.PAIRING),
+            checks.order(OverlayMethod.ACCESSIBILITY),
+        )
+        assertTrue(Requirement.XIAOMI in checks.missing(xiaomiShown = false, paired = true))
+        assertFalse(Requirement.XIAOMI in checks.missing(xiaomiShown = true, paired = true))
     }
 }
