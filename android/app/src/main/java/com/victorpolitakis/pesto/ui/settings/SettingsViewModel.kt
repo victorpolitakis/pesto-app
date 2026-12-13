@@ -9,6 +9,7 @@ import com.victorpolitakis.pesto.data.PairingRepository
 import com.victorpolitakis.pesto.data.ProfilesRepository
 import com.victorpolitakis.pesto.data.SettingsRepository
 import com.victorpolitakis.pesto.local.ModelStore
+import com.victorpolitakis.pesto.notifdismiss.NotificationAccess
 import com.victorpolitakis.pesto.overlay.OverlayMethod
 import com.victorpolitakis.pesto.permissions.PermissionPrefs
 import com.victorpolitakis.pesto.permissions.Requirement
@@ -39,6 +40,7 @@ class SettingsViewModel @Inject constructor(
     private val checks: RequirementChecks,
     private val prefs: PermissionPrefs,
     private val models: ModelStore,
+    private val notificationAccess: NotificationAccess,
 ) : ViewModel() {
     private val resumes = MutableStateFlow(0)
     private val backend = MutableStateFlow(BackendStatus.CHECKING)
@@ -47,6 +49,7 @@ class SettingsViewModel @Inject constructor(
 
     /** On every resume too: the model may have been pushed meanwhile (phase A, adb push). */
     private val model = resumes.map { withContext(Dispatchers.IO) { ModelStatus(models.isReady(), models.size()) } }
+    private val notificationAccessEnabled = resumes.map { notificationAccess.isEnabled() }
 
     /** The permissions of C3 for the method in the file (the Xiaomi page and the pairing have their own sections). */
     private val permissions = combine(settings.stored, resumes) { s, _ ->
@@ -57,7 +60,9 @@ class SettingsViewModel @Inject constructor(
             .map { RequirementStatus(it, checks.isGranted(it, xiaomiShown, paired)) }
     }
 
-    private val screen = combine(backend, pairingStatus, confirmDeleteAll, model) { b, p, c, m -> Screen(b, p, c, m) }
+    private val screen = combine(backend, pairingStatus, confirmDeleteAll, model, notificationAccessEnabled) { b, p, c, m, n ->
+        Screen(b, p, c, m, n)
+    }
 
     val state: StateFlow<SettingsState> = combine(
         settings.stored,
@@ -65,10 +70,11 @@ class SettingsViewModel @Inject constructor(
         pairing.paired,
         history.total,
         screen,
-    ) { s, granted, paired, dictations, (backendStatus, pairingResult, confirm, modelStatus) ->
+    ) { s, granted, paired, dictations, (backendStatus, pairingResult, confirm, modelStatus, notifAccess) ->
         SettingsState(
             settings = s,
             permissions = granted,
+            notificationAccessEnabled = notifAccess,
             isXiaomi = checks.isXiaomi,
             backendUrl = BuildConfig.BACKEND_URL,
             backend = backendStatus,
@@ -158,7 +164,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { history.deleteAll() }
     }
 
-    private data class Screen(val backend: BackendStatus, val pairing: PairingStatus, val confirm: Boolean, val model: ModelStatus)
+    private data class Screen(
+        val backend: BackendStatus,
+        val pairing: PairingStatus,
+        val confirm: Boolean,
+        val model: ModelStatus,
+        val notificationAccess: Boolean,
+    )
 
     private companion object {
         val PERMISSIONS = setOf(Requirement.MICROPHONE, Requirement.ACCESSIBILITY, Requirement.BATTERY, Requirement.OVERLAY)

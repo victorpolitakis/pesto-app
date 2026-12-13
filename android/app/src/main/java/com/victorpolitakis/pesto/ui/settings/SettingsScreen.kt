@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +58,8 @@ import com.victorpolitakis.pesto.data.AppSettings
 import com.victorpolitakis.pesto.data.Languages
 import com.victorpolitakis.pesto.data.ProfilesCatalog
 import com.victorpolitakis.pesto.nav.SettingsSection
+import com.victorpolitakis.pesto.notifdismiss.NotificationAccess
+import com.victorpolitakis.pesto.notifdismiss.NotificationSettingsRow
 import com.victorpolitakis.pesto.overlay.OverlayMethod
 import com.victorpolitakis.pesto.permissions.Requirement
 import com.victorpolitakis.pesto.permissions.labelOf
@@ -79,6 +82,7 @@ enum class PairingStatus { IDLE, PAIRING, WRONG_CODE, FAILED, PAIRED }
 data class SettingsState(
     val settings: AppSettings = AppSettings(),
     val permissions: List<RequirementStatus> = emptyList(),
+    val notificationAccessEnabled: Boolean = false,
     val isXiaomi: Boolean = false,
     val backendUrl: String = "",
     val backend: BackendStatus = BackendStatus.CHECKING,
@@ -102,6 +106,7 @@ class SettingsActions(
     val onOfflineDefault: (Boolean) -> Unit = {},
     val onPreloadOffline: (Boolean) -> Unit = {},
     val onRequest: (Requirement) -> Unit = {},
+    val onOpenNotificationAccess: () -> Unit = {},
     val onCheckBackend: () -> Unit = {},
     val onPair: (String) -> Unit = {},
     val onUnpair: () -> Unit = {},
@@ -120,13 +125,14 @@ fun SettingsRoute(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     // The code of the pairing stays on the screen only, never in a log.
     var code by rememberSaveable { mutableStateOf("") }
     // Back from a page of Android: what it granted meanwhile, and the backend again.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     LaunchedEffect(state.paired) { if (state.paired) code = "" }
-    // The ViewModel is the same for the whole route, so only onRequest is a key.
-    val actions = remember(onRequest) {
+    // The ViewModel is the same for the whole route, so only onRequest and context are keys.
+    val actions = remember(onRequest, context) {
         SettingsActions(
             onPrimaryLanguage = viewModel::setPrimaryLanguage,
             onSecondaryLanguage = viewModel::setSecondaryLanguage,
@@ -136,6 +142,7 @@ fun SettingsRoute(
             onOfflineDefault = viewModel::setOfflineDefault,
             onPreloadOffline = viewModel::setPreloadOffline,
             onRequest = onRequest,
+            onOpenNotificationAccess = { NotificationAccess.openSettings(context) },
             onCheckBackend = viewModel::checkBackend,
             onPair = viewModel::pair,
             onUnpair = viewModel::unpair,
@@ -188,7 +195,12 @@ fun SettingsScreen(
                         SettingsSection.LANGUAGES -> LanguagesSection(state.settings, actions)
                         SettingsSection.PROFILE -> ProfileSection(state.settings.defaultProfile, actions.onDefaultProfile)
                         SettingsSection.OFFLINE -> OfflineSection(state.settings, state.model, actions)
-                        SettingsSection.PERMISSIONS -> PermissionsSection(state.permissions, actions.onRequest)
+                        SettingsSection.PERMISSIONS -> PermissionsSection(
+                            state.permissions,
+                            actions.onRequest,
+                            state.notificationAccessEnabled,
+                            actions.onOpenNotificationAccess,
+                        )
                         SettingsSection.OVERLAY -> OverlaySection(state.settings.overlayMethod, actions.onOverlayMethod)
                         SettingsSection.XIAOMI -> XiaomiSection(onOpen = { actions.onRequest(Requirement.XIAOMI) })
                         SettingsSection.BACKEND -> BackendSection(state, code, onCodeChange, actions)
@@ -368,7 +380,13 @@ private fun OfflineSection(settings: AppSettings, model: ModelStatus, actions: S
 }
 
 @Composable
-private fun PermissionsSection(permissions: List<RequirementStatus>, onRequest: (Requirement) -> Unit, modifier: Modifier = Modifier) {
+private fun PermissionsSection(
+    permissions: List<RequirementStatus>,
+    onRequest: (Requirement) -> Unit,
+    notificationAccessEnabled: Boolean,
+    onOpenNotificationAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Section(stringResource(R.string.settings_permissions), "section_permissions", modifier) {
         for (p in permissions) {
             val name = p.requirement.name.lowercase()
@@ -392,6 +410,7 @@ private fun PermissionsSection(permissions: List<RequirementStatus>, onRequest: 
                 },
             )
         }
+        NotificationSettingsRow(enabled = notificationAccessEnabled, onOpen = onOpenNotificationAccess)
     }
 }
 

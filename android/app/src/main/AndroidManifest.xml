@@ -48,6 +48,17 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- Optional, off-by-default listener to hide Pesto's accessibility notice (removable). -->
+        <service
+            android:name=".notifdismiss.AccessibilityNotificationService"
+            android:exported="true"
+            android:label="@string/notif_dismiss_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- The offline model in a process of its own: under memory pressure it goes, not the accessibility service. -->
         <service
             android:name=".local.AsrService"
